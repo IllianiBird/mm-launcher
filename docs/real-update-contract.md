@@ -207,7 +207,9 @@ their backup is verified. Each result hash is checked. Missing parents are creat
 allowlisted operations and recorded for conservative empty-only rollback cleanup.
 
 Commit order is installed runtime validation, atomic current-provenance publication, locked atomic
-registry build/product refresh, committed journal, then exact owned cleanup. Registry refresh
+registry build/product refresh, committed journal, then exact owned cleanup. Cleanup deletes the
+journal last, so a cleanup that fails partway (for example on a locked backup) is finished by
+recovery. Registry refresh
 compares the selected identity/layout and preserves default selection, UUID, name, root, pin,
 registration time, and every unrelated record. A concurrent unrelated launcher Java/name/default
 change is retained; a removed/rebound or unexpectedly relaid-out selected record fails.

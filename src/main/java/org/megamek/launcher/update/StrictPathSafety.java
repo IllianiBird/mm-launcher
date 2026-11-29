@@ -58,6 +58,16 @@ public final class StrictPathSafety {
      * <p>Entries are deleted in reverse name order, children before their folder, as before.
      */
     public static void deleteOwnedTree(Path root, String refusal) throws IOException {
+        deleteOwnedTree(root, refusal, null);
+    }
+
+    /**
+     * Like {@link #deleteOwnedTree(Path, String)}, but deletes {@code deleteLast}, a file directly
+     * inside {@code root}, after everything else and just before {@code root} itself. A journal
+     * passed here survives any failure earlier in the cleanup, so recovery can finish it.
+     */
+    public static void deleteOwnedTree(Path root, String refusal, Path deleteLast)
+            throws IOException {
         if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
         List<Path> entries = new ArrayList<>();
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
@@ -85,6 +95,10 @@ public final class StrictPathSafety {
             }
         });
         entries.sort(Comparator.reverseOrder());
+        if (deleteLast != null && root.equals(deleteLast.getParent())
+                && entries.remove(deleteLast)) {
+            entries.add(entries.size() - 1, deleteLast);
+        }
         for (Path path : entries) {
             refuseSpecial(path, Files.readAttributes(path, BasicFileAttributes.class,
                     LinkOption.NOFOLLOW_LINKS), refusal);

@@ -1618,6 +1618,41 @@ class RealUpdateServiceTest {
     }
 
     @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    void committedCleanupThatFailsInBackupsCanStillBeRecovered() throws Exception {
+        Fixture fixture = install("cleanup-held-backup", "v1", packageFiles(1, Map.of(
+                "lib/runtime.txt", bytes("runtime-1"))));
+        byte[] archive = archive("MegaMek-v2", packageFiles(2, Map.of(
+                "lib/runtime.txt", bytes("runtime-2"))));
+        Path namespace = fixture.root.resolve(RootCoordinator.UPDATE_NAMESPACE);
+        java.io.InputStream[] held = new java.io.InputStream[1];
+        RealUpdateService update = service(transport("v2", archive), point -> {
+            if (point.equals("AFTER_REGISTRY_COMMIT")) {
+                try (var walk = Files.walk(namespace.resolve("transactions"))) {
+                    Path backup = walk.filter(Files::isRegularFile)
+                            .filter(path -> path.toString().contains("backups"))
+                            .findFirst().orElseThrow();
+                    held[0] = new java.io.FileInputStream(backup.toFile());
+                }
+            }
+        });
+        RealUpdateService.Snapshot before = update.snapshot(fixture.registry, fixture.id);
+        try {
+            assertThrows(IOException.class, () -> update.apply(before, "v2", archive.length,
+                    "sha256:" + sha(archive), RealUpdateService.CONFIRM, quiet()));
+        } finally {
+            if (held[0] != null) held[0].close();
+        }
+        assertTrue(Files.exists(namespace.resolve("pending.json")));
+
+        service(new PackageTransport(), point -> {}).recover(
+                fixture.registry, fixture.id, RealUpdateService.CONFIRM);
+
+        assertFalse(Files.exists(namespace), "recovery finished the interrupted cleanup");
+        assertEquals("v2", update.snapshot(fixture.registry, fixture.id).current().tag());
+    }
+
+    @Test
     void emptyContainerRecoveryRetainsUnknownEntriesAndRejectsLinkedContainer()
             throws Exception {
         RealUpdateService recovery = service(new PackageTransport(), point -> {});
