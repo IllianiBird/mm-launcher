@@ -2699,7 +2699,8 @@ class SimpleHomeSwingTest {
         }
 
         @Override
-        public int launch(InstallationRecord record, String product, LaunchObserver observer)
+        public int launch(InstallationRecord record, String product, LaunchObserver observer,
+                          String launchTag)
                 throws IOException, InterruptedException {
             launchAttempts.incrementAndGet();
             launched = true;

@@ -3914,9 +3914,10 @@ public final class LauncherFrame extends JFrame {
             @Override
             protected GameExit doInBackground() throws Exception {
                 Instant launchedAt = Instant.now();
-                int code = services.launch(capturedRecord, capturedProduct, observer);
+                String launchTag = GameCrash.newLaunchTag();
+                int code = services.launch(capturedRecord, capturedProduct, observer, launchTag);
                 return new GameExit(code, code == 0 ? null
-                        : services.gameCrash(capturedRecord, capturedProduct, code, launchedAt));
+                        : services.gameCrash(capturedRecord, code, launchTag, launchedAt));
             }
 
             @Override
@@ -5589,7 +5590,8 @@ public final class LauncherFrame extends JFrame {
             dialog = LauncherErrorDialog.show(this, title.text(), shown, loggingStatus, guiScale,
                     () -> copySanitized(shown), this::showOperationLogs,
                     () -> openWebsite(BugReport.gameIssueForm(repository.slug(),
-                                    record.observedBuild(), services.bugReportEnvironment(), summary),
+                                    knownInstallationVersion(record), services.bugReportEnvironment(),
+                                    summary),
                             I18n.getFormattedTextAt(BUNDLE, "LauncherFrame.theGameBugReportForm", game)),
                     I18n.getFormattedTextAt(BUNDLE, "LauncherFrame.gameCrashReportDescription", game));
         }

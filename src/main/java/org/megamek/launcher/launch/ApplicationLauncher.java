@@ -142,6 +142,17 @@ public final class ApplicationLauncher {
                 .filter("1"::equals).isPresent();
     }
 
+    /** {@code command} with {@code launchTag}'s argument just before its class path. */
+    static List<String> withLaunchTag(List<String> command, String launchTag) {
+        int classPath = command.size() - 3;
+        if (classPath < 1 || !command.get(classPath).equals("-cp")) {
+            throw new IllegalArgumentException("launch command does not end in -cp <path> <main class>");
+        }
+        List<String> result = new ArrayList<>(command);
+        result.add(classPath, GameCrash.launchArgument(launchTag));
+        return List.copyOf(result);
+    }
+
     public int launch(InstallationRecord record, String product,
                       JavaRuntime.CurrentJava gameJava)
             throws IOException, InterruptedException {
@@ -163,10 +174,27 @@ public final class ApplicationLauncher {
                       JavaRuntime.CurrentJava gameJava, LaunchOptions options,
                       LaunchObserver observer)
             throws IOException, InterruptedException {
+        return launch(record, product, gameJava, options, observer, null);
+    }
+
+    /**
+     * Like {@link #launch(InstallationRecord, String, JavaRuntime.CurrentJava, LaunchOptions,
+     * LaunchObserver)}, also giving the game {@code launchTag}.
+     *
+     * @param launchTag a tag from {@link GameCrash#newLaunchTag} that Java copies into any crash
+     *                  log, or {@code null} for none
+     */
+    public int launch(InstallationRecord record, String product,
+                      JavaRuntime.CurrentJava gameJava, LaunchOptions options,
+                      LaunchObserver observer, String launchTag)
+            throws IOException, InterruptedException {
         Path root = Path.of(record.canonicalRoot());
         try (RootCoordinator.Lease lease = coordinator.acquireForLaunch(root)) {
             lease.requireNoPendingUpdate();
             List<String> command = command(record, product, gameJava, options);
+            if (launchTag != null) {
+                command = withLaunchTag(command, launchTag);
+            }
             Path readyFile = signals != null && reportsReady(root, record, product)
                     ? signals.allocate() : null;
             if (readyFile != null) {

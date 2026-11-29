@@ -460,9 +460,12 @@ the left-aligned change action, and **View logs** opens a styled local viewer.
 **Report a bug** (Settings → Diagnostics, the Home community links, and **Report this problem** in
 error dialogs) opens a helper that saves a sanitized diagnostics ZIP and opens this repository's
 bug report form with the launcher version, install type, operating system, and Java filled in.
-When a game exits with an error and Java left a new `hs_err_pid*.log` for it (in the installation
-folder, else the temporary folder), or the exit code is a Windows crash status (`0xC…`), the
-launcher shows **\<game\> crashed** instead. It says Java crashed inside the game, gives the exit
+When a game exits with an error and Java left a crash log (`hs_err_pid*.log`) for that launch in
+the installation folder, else the temporary folder, or the exit code is a Windows crash status
+(`0xC…`), the launcher shows **\<game\> crashed** instead. Each launch gives Java a unique
+`-Dmegamek.launcher.launch=<id>` argument, which Java copies into the crash log, so a log from
+another running copy or another Java program is never blamed on it. The dialog says Java crashed
+inside the game, gives the exit
 code in hex with its plain meaning, the crash log path, and the game's logs folder, and its
 **Report this problem** link opens that game's bug report form. Other error exits, such as exit
 code 1 with no crash log or -1 from a forced end, keep the **Game exited with code N** error.

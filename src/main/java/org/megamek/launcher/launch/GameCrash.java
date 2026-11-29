@@ -45,6 +45,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * A game that ended because Java crashed inside it, rather than one that quit with an ordinary
@@ -56,14 +57,19 @@ import java.util.Map;
  * it can't write there. An exit code of 1 with no crash log, or -1 from a forced end, is left as
  * an ordinary error, since a bad launch option causes those too.</p>
  *
+ * <p>Each launch passes Java a unique {@link #launchArgument launch tag}, which Java copies into
+ * the crash log's list of arguments. Only a log that carries this launch's tag counts, so a log
+ * from another copy of the game running at the same time, or from an unrelated Java program,
+ * is never blamed on this launch.</p>
+ *
  * @param exitCode   the game's exit code
  * @param crashLog   the crash log Java wrote, or {@code null} when it left none
  * @param logsFolder the folder the game writes its own logs to
  */
 public record GameCrash(int exitCode, Path crashLog, Path logsFolder) {
     static final String CRASH_LOG_PATTERN = "hs_err_pid*.log";
-    /** The line of a crash log that names the main class and arguments the game ran with. */
-    static final String JAVA_COMMAND = "java_command:";
+    /** The system property that carries a launch's tag into its crash log. */
+    static final String LAUNCH_PROPERTY = "megamek.launcher.launch";
     /** Allows for file systems that keep modification times only to the second or two. */
     static final Duration CLOCK_SLACK = Duration.ofSeconds(2);
 
@@ -91,26 +97,44 @@ public record GameCrash(int exitCode, Path crashLog, Path logsFolder) {
         OTHER
     }
 
+    /** A new tag that tells one launch's crash log apart from every other. */
+    public static String newLaunchTag() {
+        return UUID.randomUUID().toString();
+    }
+
+    /**
+     * The Java argument that gives a launch {@code launchTag}.
+     *
+     * @throws IllegalArgumentException if {@code launchTag} didn't come from {@link #newLaunchTag}
+     */
+    public static String launchArgument(String launchTag) {
+        return "-D" + LAUNCH_PROPERTY + "=" + UUID.fromString(launchTag);
+    }
+
     /**
      * The crash behind {@code exitCode}, or {@code null} when the game ended normally or with an
      * ordinary error.
      *
      * @param root       the installation folder the game ran in
-     * @param mainClass  the game's main class, used to skip crash logs of other Java programs;
-     *                   {@code null} accepts any
-     * @param launchedAt when the game was started; older crash logs are ignored
+     * @param launchTag  the tag the game was launched with; {@code null} when it had none, so no
+     *                   crash log can be tied to it
+     * @param launchedAt when the game was started; older crash logs aren't read
      */
-    public static GameCrash detect(Path root, String mainClass, int exitCode, Instant launchedAt) {
-        return detect(root, mainClass, exitCode, launchedAt,
+    public static GameCrash detect(Path root, String launchTag, int exitCode, Instant launchedAt) {
+        return detect(root, launchTag, exitCode, launchedAt,
                 Path.of(System.getProperty("java.io.tmpdir")));
     }
 
-    static GameCrash detect(Path root, String mainClass, int exitCode, Instant launchedAt,
+    static GameCrash detect(Path root, String launchTag, int exitCode, Instant launchedAt,
                             Path tempFolder) {
         if (exitCode == 0) return null;
-        Instant since = launchedAt.minus(CLOCK_SLACK);
-        Path log = newestCrashLog(root, mainClass, since);
-        if (log == null && tempFolder != null) log = newestCrashLog(tempFolder, mainClass, since);
+        Path log = null;
+        if (launchTag != null) {
+            String argument = launchArgument(launchTag);
+            Instant since = launchedAt.minus(CLOCK_SLACK);
+            log = crashLog(root, argument, since);
+            if (log == null && tempFolder != null) log = crashLog(tempFolder, argument, since);
+        }
         if (log == null && !isWindowsCrashStatus(exitCode)) return null;
         return new GameCrash(exitCode, log, root.resolve("logs"));
     }
@@ -136,49 +160,42 @@ public record GameCrash(int exitCode, Path crashLog, Path logsFolder) {
         return WINDOWS_STATUSES.getOrDefault(exitCode, Meaning.OTHER);
     }
 
-    private static Path newestCrashLog(Path folder, String mainClass, Instant since) {
-        Path newest = null;
-        Instant newestTime = null;
+    /** The crash log in {@code folder} written since {@code since} by the launch, if any. */
+    private static Path crashLog(Path folder, String launchArgument, Instant since) {
         try (DirectoryStream<Path> logs = Files.newDirectoryStream(folder, CRASH_LOG_PATTERN)) {
             for (Path log : logs) {
-                Instant modified;
                 try {
                     BasicFileAttributes attributes = Files.readAttributes(log,
                             BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                    if (!attributes.isRegularFile()) continue;
-                    modified = attributes.lastModifiedTime().toInstant();
+                    if (!attributes.isRegularFile()
+                            || attributes.lastModifiedTime().toInstant().isBefore(since)) {
+                        continue;
+                    }
                 } catch (IOException | RuntimeException unreadable) {
                     continue;
                 }
-                if (modified.isBefore(since)) continue;
-                if (newestTime != null && !modified.isAfter(newestTime)) continue;
-                if (!fromGame(log, mainClass)) continue;
-                newest = log;
-                newestTime = modified;
+                if (fromLaunch(log, launchArgument)) return log;
             }
         } catch (IOException | RuntimeException unreadable) {
-            return newest;
+            return null;
         }
-        return newest;
+        return null;
     }
 
     /**
-     * Whether {@code log} came from the game. A log that doesn't name its command, because Java
-     * stopped writing it partway, still counts.
+     * Whether {@code log} lists {@code launchArgument}. A log that Java stopped writing before
+     * its arguments can't be tied to the launch, so it doesn't count.
      */
-    private static boolean fromGame(Path log, String mainClass) {
-        if (mainClass == null) return true;
+    private static boolean fromLaunch(Path log, String launchArgument) {
         // ISO-8859-1 reads any byte, so a log in an unexpected encoding can't fail to decode.
         try (BufferedReader reader = Files.newBufferedReader(log, StandardCharsets.ISO_8859_1)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                if (!line.startsWith(JAVA_COMMAND)) continue;
-                String command = line.substring(JAVA_COMMAND.length()).strip();
-                return command.equals(mainClass) || command.startsWith(mainClass + " ");
+                if (line.contains(launchArgument)) return true;
             }
         } catch (IOException | RuntimeException unreadable) {
             return false;
         }
-        return true;
+        return false;
     }
 }

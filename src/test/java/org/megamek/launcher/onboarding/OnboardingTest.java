@@ -36,6 +36,7 @@ package org.megamek.launcher.onboarding;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.megamek.launcher.launch.ApplicationLauncher;
+import org.megamek.launcher.launch.GameCrash;
 import org.megamek.launcher.launch.JavaRuntime;
 import org.megamek.launcher.launch.LaunchOptions;
 import org.megamek.launcher.launch.LaunchSignals;
@@ -307,6 +308,33 @@ class OnboardingTest {
     }
 
     @Test
+    void launchGivesTheGameItsLaunchTagBeforeTheClassPath() throws Exception {
+        Path root = suite("tagged", true, true);
+        Path java = Files.writeString(Files.createDirectories(temp.resolve("tagged-jdk")).resolve("java.exe"), "fixture").toRealPath();
+        InstallationRecord record = record(root);
+        SignallingRunner runner = new SignallingRunner(true);
+        ApplicationLauncher launcher = new ApplicationLauncher(runner,
+                new RootCoordinator(temp.resolve("coordination")),
+                new LaunchSignals(temp.resolve("signals")));
+        JavaRuntime.CurrentJava gameJava = new JavaRuntime(runner).validateExternal(java, root);
+        String tag = GameCrash.newLaunchTag();
+
+        assertEquals(0, launcher.launch(record, "megamek", gameJava, LaunchOptions.builtIn(),
+                runner.ready::countDown, tag));
+
+        List<String> launched = runner.command;
+        int classPath = launched.indexOf("-cp");
+        assertTrue(launched.subList(0, classPath).contains(GameCrash.launchArgument(tag)),
+                "Java copies its arguments, not the game's, into a crash log");
+        assertTrue(launched.subList(0, classPath).stream()
+                .anyMatch(value -> value.contains(LaunchSignals.READY_FILE_PROPERTY)));
+        assertEquals("megamek.MegaMek", launched.getLast());
+        assertFalse(launcher.command(record, "megamek", gameJava).stream()
+                        .anyMatch(value -> value.contains("megamek.launcher.launch")),
+                "copied launch commands never carry a launch's tag");
+    }
+
+    @Test
     void launchReportsAnApplicationWithoutReadinessAsReadyOnceStarted() throws Exception {
         Path root = suite("plain", true);
         Path java = Files.writeString(Files.createDirectories(temp.resolve("plain-jdk")).resolve("java.exe"), "fixture").toRealPath();
@@ -442,6 +470,7 @@ class OnboardingTest {
         final CountDownLatch ready = new CountDownLatch(1);
         private final boolean writeReady;
         volatile Path readyFile;
+        volatile List<String> command;
 
         SignallingRunner(boolean writeReady) {
             this.writeReady = writeReady;
@@ -457,6 +486,7 @@ class OnboardingTest {
         public Result runTracked(List<String> command, Path workingDirectory, Duration timeout,
                                  boolean inheritIo, Consumer<ProcessIdentity> started)
                 throws IOException, InterruptedException {
+            this.command = command;
             String prefix = "-D" + LaunchSignals.READY_FILE_PROPERTY + "=";
             readyFile = command.stream().filter(value -> value.startsWith(prefix))
                     .map(value -> Path.of(value.substring(prefix.length()))).findFirst().orElse(null);

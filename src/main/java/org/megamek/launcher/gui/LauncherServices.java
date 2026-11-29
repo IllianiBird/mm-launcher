@@ -810,25 +810,35 @@ public class LauncherServices {
     /** Runs {@code product} until it exits, telling {@code observer} once it is on screen. */
     public int launch(InstallationRecord record, String product, LaunchObserver observer)
             throws IOException, InterruptedException {
-        InstallationRecord current = requireCurrentLaunchRecord(record);
-        JavaRuntime.CurrentJava java = configuredGameJava(current);
-        return applicationLauncher.launch(current, product, java,
-                launchOptions.read().effective(current.id()), observer);
+        return launch(record, product, observer, null);
     }
 
     /**
-     * The crash that ended {@code product}, or {@code null} for an ordinary exit or error. Reads
-     * only the installation and temporary folders, so it never fails the launch.
+     * Runs {@code product} until it exits, telling {@code observer} once it is on screen.
      *
+     * @param launchTag a tag from {@link GameCrash#newLaunchTag} for {@link #gameCrash} to find
+     *                  the game's crash log by, or {@code null} for none
+     */
+    public int launch(InstallationRecord record, String product, LaunchObserver observer,
+                      String launchTag)
+            throws IOException, InterruptedException {
+        InstallationRecord current = requireCurrentLaunchRecord(record);
+        JavaRuntime.CurrentJava java = configuredGameJava(current);
+        return applicationLauncher.launch(current, product, java,
+                launchOptions.read().effective(current.id()), observer, launchTag);
+    }
+
+    /**
+     * The crash that ended a launch, or {@code null} for an ordinary exit or error. Reads only
+     * the installation and temporary folders, so it never fails the launch.
+     *
+     * @param launchTag  the tag the launch was given, or {@code null} if none
      * @param launchedAt when the launch began, before {@link #launch} was called
      */
-    public GameCrash gameCrash(InstallationRecord record, String product, int exitCode,
+    public GameCrash gameCrash(InstallationRecord record, int exitCode, String launchTag,
                                Instant launchedAt) {
-        String mainClass = record.products().stream()
-                .filter(item -> item.key().equals(product)).map(Product::mainClass)
-                .findFirst().orElse(null);
         try {
-            return GameCrash.detect(Path.of(record.canonicalRoot()), mainClass, exitCode,
+            return GameCrash.detect(Path.of(record.canonicalRoot()), launchTag, exitCode,
                     launchedAt);
         } catch (RuntimeException unreadable) {
             return null;

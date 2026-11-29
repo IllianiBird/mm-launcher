@@ -45,7 +45,9 @@ import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GameCrashTest {
@@ -57,18 +59,20 @@ class GameCrashTest {
     private Path root;
     private Path tempFolder;
     private Instant launchedAt;
+    private String tag;
 
     @BeforeEach
     void folders() throws IOException {
         root = Files.createDirectories(temp.resolve("install"));
         tempFolder = Files.createDirectories(temp.resolve("tmp"));
         launchedAt = Instant.now().minusSeconds(60);
+        tag = GameCrash.newLaunchTag();
     }
 
     @Test
     void crashLogInTheInstallationFolderIsACrash() throws IOException {
-        Path log = crashLog(root, 22568, MAIN, launchedAt.plusSeconds(30));
-        GameCrash crash = GameCrash.detect(root, MAIN, 1, launchedAt, tempFolder);
+        Path log = crashLog(root, 22568, tag, launchedAt.plusSeconds(30));
+        GameCrash crash = GameCrash.detect(root, tag, 1, launchedAt, tempFolder);
         assertEquals(log, crash.crashLog());
         assertEquals(root.resolve("logs"), crash.logsFolder());
         assertEquals("1", crash.exitCodeText());
@@ -76,62 +80,77 @@ class GameCrashTest {
     }
 
     @Test
-    void temporaryFolderIsSearchedOnlyWhenTheInstallationFolderHasNoCrashLog() throws IOException {
-        Path inTemp = crashLog(tempFolder, 2, MAIN, launchedAt.plusSeconds(40));
-        assertEquals(inTemp, GameCrash.detect(root, MAIN, 1, launchedAt, tempFolder).crashLog());
-
-        Path inRoot = crashLog(root, 1, MAIN, launchedAt.plusSeconds(10));
-        assertEquals(inRoot, GameCrash.detect(root, MAIN, 1, launchedAt, tempFolder).crashLog(),
-                "the installation folder wins even over a newer log in the temporary folder");
+    void crashLogInTheTemporaryFolderIsFound() throws IOException {
+        Path inTemp = crashLog(tempFolder, 2, tag, launchedAt.plusSeconds(40));
+        assertEquals(inTemp, GameCrash.detect(root, tag, 1, launchedAt, tempFolder).crashLog());
     }
 
     @Test
-    void newestOfSeveralCrashLogsIsChosen() throws IOException {
-        crashLog(root, 1, MAIN, launchedAt.plusSeconds(10));
-        Path newest = crashLog(root, 2, MAIN, launchedAt.plusSeconds(20));
-        crashLog(root, 3, MAIN, launchedAt.plusSeconds(15));
-        assertEquals(newest, GameCrash.detect(root, MAIN, 1, launchedAt, tempFolder).crashLog());
+    void crashLogOfAnotherCopyOfTheGameRunningAtTheSameTimeIsIgnored() throws IOException {
+        Path other = crashLog(root, 1, GameCrash.newLaunchTag(), launchedAt.plusSeconds(10));
+        assertNull(GameCrash.detect(root, tag, 1, launchedAt, tempFolder),
+                "the other copy's crash must not turn this copy's ordinary error into a crash");
+
+        Path own = crashLog(root, 2, tag, launchedAt.plusSeconds(5));
+        assertEquals(own, GameCrash.detect(root, tag, 1, launchedAt, tempFolder).crashLog(),
+                "this launch's own log wins even when the other copy's is newer");
+        assertTrue(Files.exists(other));
     }
 
     @Test
     void crashLogsFromBeforeTheLaunchAreIgnored() throws IOException {
-        crashLog(root, 1, MAIN, launchedAt.minusSeconds(3600));
-        crashLog(tempFolder, 2, MAIN, launchedAt.minusSeconds(60));
-        assertNull(GameCrash.detect(root, MAIN, 1, launchedAt, tempFolder),
+        crashLog(root, 1, tag, launchedAt.minusSeconds(3600));
+        crashLog(tempFolder, 2, tag, launchedAt.minusSeconds(60));
+        assertNull(GameCrash.detect(root, tag, 1, launchedAt, tempFolder),
                 "an old crash log must not turn an ordinary error into a crash");
     }
 
     @Test
     void crashLogsOfOtherJavaProgramsAreIgnored() throws IOException {
-        crashLog(tempFolder, 1, "org.example.OtherApp --flag", launchedAt.plusSeconds(5));
-        crashLog(tempFolder, 2, "mekhq.MekHQExtra", launchedAt.plusSeconds(6));
-        assertNull(GameCrash.detect(root, MAIN, 1, launchedAt, tempFolder));
-
-        Path withArguments = crashLog(tempFolder, 3, MAIN + " --campaign x.cpnx",
-                launchedAt.plusSeconds(4));
-        assertEquals(withArguments,
-                GameCrash.detect(root, MAIN, 1, launchedAt, tempFolder).crashLog());
+        Path log = tempFolder.resolve("hs_err_pid1.log");
+        Files.writeString(log, """
+                VM Arguments:
+                jvm_args: -Xmx512m
+                java_command: mekhq.MekHQ
+                """);
+        Files.setLastModifiedTime(log, FileTime.from(launchedAt.plusSeconds(5)));
+        assertNull(GameCrash.detect(root, tag, 1, launchedAt, tempFolder),
+                "a log without this launch's tag must not be blamed on it, whatever it ran");
     }
 
     @Test
-    void crashLogThatJavaStoppedWritingBeforeItsCommandStillCounts() throws IOException {
+    void crashLogThatJavaStoppedWritingBeforeItsArgumentsCannotBeTiedToTheLaunch()
+            throws IOException {
         Path log = root.resolve("hs_err_pid7.log");
         Files.writeString(log, "#\n# A fatal error has been detected by the Java Runtime Environment:\n");
         Files.setLastModifiedTime(log, FileTime.from(launchedAt.plusSeconds(1)));
-        assertEquals(log, GameCrash.detect(root, MAIN, 1, launchedAt, tempFolder).crashLog());
+        assertNull(GameCrash.detect(root, tag, 1, launchedAt, tempFolder),
+                "exit code 1 stays an ordinary error when no log can be tied to the launch");
+
+        GameCrash crash = GameCrash.detect(root, tag, WINDOW_CALLBACK, launchedAt, tempFolder);
+        assertNotNull(crash, "a Windows crash status is still a crash");
+        assertNull(crash.crashLog());
+    }
+
+    @Test
+    void launchWithoutATagIsACrashOnlyByItsWindowsStatus() throws IOException {
+        crashLog(root, 1, tag, launchedAt.plusSeconds(5));
+        assertNull(GameCrash.detect(root, null, 1, launchedAt, tempFolder));
+        assertNull(GameCrash.detect(root, null, WINDOW_CALLBACK, launchedAt, tempFolder)
+                .crashLog());
     }
 
     @Test
     void otherFilesAndFoldersAreNotCrashLogs() throws IOException {
         Files.createDirectories(root.resolve("hs_err_pid1.log"));
         Path replay = root.resolve("replay_pid2.log");
-        Files.writeString(replay, "java_command: " + MAIN + "\n");
-        assertNull(GameCrash.detect(root, MAIN, 1, launchedAt, tempFolder));
+        Files.writeString(replay, "jvm_args: " + GameCrash.launchArgument(tag) + "\n");
+        assertNull(GameCrash.detect(root, tag, 1, launchedAt, tempFolder));
     }
 
     @Test
     void windowsCrashStatusWithoutACrashLogIsStillACrash() {
-        GameCrash crash = GameCrash.detect(root, MAIN, WINDOW_CALLBACK, launchedAt, tempFolder);
+        GameCrash crash = GameCrash.detect(root, tag, WINDOW_CALLBACK, launchedAt, tempFolder);
         assertNull(crash.crashLog());
         assertEquals(-1073740771, crash.exitCode());
         assertEquals("0xC000041D", crash.exitCodeText());
@@ -140,19 +159,28 @@ class GameCrashTest {
 
     @Test
     void ordinaryErrorExitsAreNotCrashes() {
-        assertNull(GameCrash.detect(root, MAIN, 0, launchedAt, tempFolder));
-        assertNull(GameCrash.detect(root, MAIN, 1, launchedAt, tempFolder),
+        assertNull(GameCrash.detect(root, tag, 0, launchedAt, tempFolder));
+        assertNull(GameCrash.detect(root, tag, 1, launchedAt, tempFolder),
                 "exit code 1 without a crash log can come from a bad launch option");
-        assertNull(GameCrash.detect(root, MAIN, -1, launchedAt, tempFolder),
+        assertNull(GameCrash.detect(root, tag, -1, launchedAt, tempFolder),
                 "-1 comes from a forced end");
-        assertNull(GameCrash.detect(root, MAIN, 134, launchedAt, tempFolder));
+        assertNull(GameCrash.detect(root, tag, 134, launchedAt, tempFolder));
     }
 
     @Test
     void missingFoldersAreSearchedWithoutFailing() {
         Path absent = temp.resolve("absent");
-        assertNull(GameCrash.detect(absent, MAIN, 1, launchedAt, absent.resolve("tmp")));
-        assertNull(GameCrash.detect(root, MAIN, 1, launchedAt, null));
+        assertNull(GameCrash.detect(absent, tag, 1, launchedAt, absent.resolve("tmp")));
+        assertNull(GameCrash.detect(root, tag, 1, launchedAt, null));
+    }
+
+    @Test
+    void launchTagsAreUniqueAndOnlyTagsBecomeArguments() {
+        String other = GameCrash.newLaunchTag();
+        assertFalse(tag.equals(other));
+        assertEquals("-Dmegamek.launcher.launch=" + tag, GameCrash.launchArgument(tag));
+        assertThrows(IllegalArgumentException.class,
+                () -> GameCrash.launchArgument("x -XX:+CrashOnOutOfMemoryError"));
     }
 
     @Test
@@ -182,7 +210,7 @@ class GameCrashTest {
         return new GameCrash(exitCode, null, root.resolve("logs")).meaning();
     }
 
-    private static Path crashLog(Path folder, long pid, String command, Instant modified)
+    private static Path crashLog(Path folder, long pid, String launchTag, Instant modified)
             throws IOException {
         Path log = folder.resolve("hs_err_pid" + pid + ".log");
         Files.writeString(log, """
@@ -194,10 +222,10 @@ class GameCrashTest {
                 ---------------  P R O C E S S  ---------------
 
                 VM Arguments:
-                jvm_args: -Xmx4096m -XX:-UseBASE64Intrinsics
+                jvm_args: -Xmx4096m -XX:-UseBASE64Intrinsics %s
                 java_command: %s
                 java_class_path (initial): MekHQ.jar
-                """.formatted(pid, command));
+                """.formatted(pid, GameCrash.launchArgument(launchTag), MAIN));
         Files.setLastModifiedTime(log, FileTime.from(modified));
         return log;
     }
