@@ -46,7 +46,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class PackageStagingLocationTest {
-    private static final PackageStagingLocation.DriveComparison OTHER_DRIVE = (a, b) -> false;
+    // The launcher's metadata folder is on one drive; every other folder is on another.
+    private static final PackageStagingLocation.DriveComparison OTHER_DRIVE =
+            (a, b) -> !a.endsWith("metadata") && !b.endsWith("metadata");
 
     @TempDir
     Path temp;
@@ -59,6 +61,16 @@ class PackageStagingLocationTest {
 
         assertEquals(games, PackageStagingLocation.parentFor(root, fallback,
                 registry(root), OTHER_DRIVE));
+    }
+
+    @Test
+    void copyThatIsItsOwnVolumeKeepsTheLauncherLocation() throws IOException {
+        Path games = Files.createDirectory(temp.toRealPath().resolve("games"));
+        Path root = Files.createDirectory(games.resolve("MekHQ"));
+        Path fallback = Files.createDirectory(temp.toRealPath().resolve("metadata"));
+
+        assertEquals(fallback, PackageStagingLocation.parentFor(root, fallback, registry(root),
+                (a, b) -> false));
     }
 
     @Test

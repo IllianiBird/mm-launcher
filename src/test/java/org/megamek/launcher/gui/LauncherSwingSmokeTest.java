@@ -984,7 +984,7 @@ class LauncherSwingSmokeTest {
         AtomicReference<OperationProgressDialog> holder = new AtomicReference<>();
         org.megamek.launcher.release.NotEnoughSpaceException noSpace =
                 new org.megamek.launcher.release.NotEnoughSpaceException(
-                        temp, 3_000_000_000L, 1_800_000_000L);
+                        temp, 3_000_000_000L, 1_760_000_000L);
         try {
             SwingUtilities.invokeAndWait(() -> {
                 frame.setVisible(true);
@@ -1004,7 +1004,8 @@ class LauncherSwingSmokeTest {
             assertEquals("Not enough disk space", findLabel(dialog, "operationPhaseLabel").getText());
             assertEquals("Not enough disk space", dialog.getTitle());
             String detail = findLabel(dialog, "operationProgressDetail").getText();
-            assertTrue(detail.contains("Free up " + OperationProgressDialog.humanSize(1_200_000_000L)
+            // A 1.24 GB shortfall rounds up, so freeing the amount shown is enough.
+            assertTrue(detail.contains("Free up " + OperationProgressDialog.humanSize(1_300_000_000L)
                     + " on " + noSpace.location() + " and try again."), detail);
             assertFalse(find(dialog, "operationViewDetailsButton").isVisible());
             assertFalse(find(dialog, "noSpaceRepairButton").isVisible());

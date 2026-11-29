@@ -5,8 +5,8 @@
 `preview-update --registry <json> [--id <uuid>] --tag <exact-tag>` is a diagnostic,
 observational point-in-time comparison. It may download, verify,
 extract, and statically inspect one official release in a staging folder, then disposes
-that workspace. The staging folder sits beside the installation when that copy is on another drive
-than the launcher's data, so a small system drive is not filled; otherwise, or when that parent
+that workspace. The staging folder sits beside the installation when that copy and its parent folder
+are on another drive than the launcher's data, so a small system drive is not filled; otherwise, or when that parent
 folder is unusable, it sits in launcher metadata. Updates, repair, and adoption use the same rule.
 Before downloading, the launcher checks that the staging drive has three times the package size
 free; if not, it stops with "Not enough disk space" and the amount to free.

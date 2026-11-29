@@ -65,7 +65,9 @@ final class PackageStagingLocation {
         if (parent == null) return fallback;
         try {
             Path candidate = StrictPathSafety.requireDirectory(parent, "package staging parent");
-            if (drives.sameDrive(candidate, fallback) || !Files.isWritable(candidate)) {
+            // A copy that is itself a mounted volume would otherwise stage on an unrelated drive.
+            if (!drives.sameDrive(candidate, root) || drives.sameDrive(candidate, fallback)
+                    || !Files.isWritable(candidate)) {
                 return fallback;
             }
             for (InstallationRecord item : data.installations()) {

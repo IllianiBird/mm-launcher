@@ -340,7 +340,8 @@ final class OperationProgressDialog extends JDialog implements OperationProgress
             setHeading(I18n.getTextAt(BUNDLE, "OperationProgressDialog.notEnoughSpace"));
             setExpectedFailureSummary(I18n.getFormattedTextAt(BUNDLE,
                     "OperationProgressDialog.notEnoughSpaceDetail",
-                    humanSize(noSpace.shortfall()), noSpace.location()));
+                    humanSize(noSpace.shortfall(), java.math.RoundingMode.CEILING),
+                    escapeHtml(noSpace.location())));
         }
         failureShown = true;
         finished = true;
@@ -652,6 +653,11 @@ final class OperationProgressDialog extends JDialog implements OperationProgress
     }
 
     static String humanSize(long bytes) {
+        return humanSize(bytes, java.math.RoundingMode.HALF_EVEN);
+    }
+
+    /** Space still to free rounds up, so freeing the shown amount is always enough. */
+    static String humanSize(long bytes, java.math.RoundingMode rounding) {
         if (bytes < 1_000) {
             return NumberFormat.getIntegerInstance().format(Math.max(0, bytes)) + " B";
         }
@@ -665,7 +671,12 @@ final class OperationProgressDialog extends JDialog implements OperationProgress
         NumberFormat format = NumberFormat.getNumberInstance();
         format.setMaximumFractionDigits(value < 10 ? 1 : 0);
         format.setMinimumFractionDigits(0);
+        format.setRoundingMode(rounding);
         return format.format(value) + " " + units[unit];
+    }
+
+    private static String escapeHtml(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private String safeEventDetail(String supplied) {
