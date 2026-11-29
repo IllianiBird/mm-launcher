@@ -36,6 +36,7 @@ package org.megamek.launcher.onboarding;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -58,6 +59,8 @@ import java.util.zip.ZipFile;
 
 public final class InstallationInspector {
     private static final int MAX_ENTRY = 1_048_576;
+    private static final int STABLE_ATTEMPTS = 3;
+    private static final long SETTLE_MILLIS = 1_000;
     private static final Map<String, Spec> SPECS;
     static {
         Map<String, Spec> specs = new LinkedHashMap<>();
@@ -67,9 +70,80 @@ public final class InstallationInspector {
         SPECS = java.util.Collections.unmodifiableMap(specs);
     }
 
+    private final IdentityReader identities;
+    private final Pause pause;
+
+    /** Reads the attributes that show whether a root folder was replaced or changed. */
+    @FunctionalInterface
+    interface IdentityReader {
+        Inspection.RootIdentity read(Path root) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface Pause {
+        void sleep(long millis) throws InterruptedException;
+    }
+
+    public InstallationInspector() {
+        this(InstallationInspector::rootIdentity, Thread::sleep);
+    }
+
+    InstallationInspector(IdentityReader identities, Pause pause) {
+        this.identities = identities;
+        this.pause = pause;
+    }
+
+    /**
+     * Inspects a root and returns the result only if one full pass saw the root unchanged. Network
+     * shares, such as Samba on a NAS, can report a new folder's times a moment late, so a changed
+     * root is inspected again after a short wait before this gives up.
+     */
     public Inspection inspect(Path requested) throws IOException {
         Path root = SafePath.directory(requested, "application root");
-        Inspection.RootIdentity rootIdentity = rootIdentity(root);
+        Inspection.RootIdentity first = identities.read(root);
+        Inspection.RootIdentity before = first;
+        for (int attempt = 1; ; attempt++) {
+            Inspection result = inspectContents(root, before);
+            Inspection.RootIdentity after = requireSameFolder(first, identities.read(root));
+            if (before.equals(after)) return result;
+            if (attempt == STABLE_ATTEMPTS) {
+                throw new IOException("application root changed during static inspection ("
+                        + changes(before, after) + ")");
+            }
+            try {
+                pause.sleep(SETTLE_MILLIS * attempt);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("inspection was interrupted");
+            }
+            before = requireSameFolder(first, identities.read(root));
+        }
+    }
+
+    /** Only times may settle between passes; a different folder is never accepted. */
+    private static Inspection.RootIdentity requireSameFolder(Inspection.RootIdentity first,
+                                                            Inspection.RootIdentity current)
+            throws IOException {
+        if (!java.util.Objects.equals(first.fileKey(), current.fileKey())) {
+            throw new IOException("application root changed during static inspection (file key)");
+        }
+        return current;
+    }
+
+    private static String changes(Inspection.RootIdentity before, Inspection.RootIdentity after) {
+        List<String> changed = new ArrayList<>();
+        if (!java.util.Objects.equals(before.fileKey(), after.fileKey())) changed.add("file key");
+        if (before.creationMillis() != after.creationMillis()) {
+            changed.add("created " + before.creationMillis() + " -> " + after.creationMillis());
+        }
+        if (before.modifiedMillis() != after.modifiedMillis()) {
+            changed.add("modified " + before.modifiedMillis() + " -> " + after.modifiedMillis());
+        }
+        return String.join(", ", changed);
+    }
+
+    private Inspection inspectContents(Path root, Inspection.RootIdentity rootIdentity)
+            throws IOException {
         for (String required : List.of("data", "mmconf", "lib")) {
             Path directory = root.resolve(required);
             if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
@@ -119,10 +193,6 @@ public final class InstallationInspector {
         String confidence = ignoredMissingTransitive.isEmpty()
                 ? "recognized-packaging"
                 : "recognized-packaging-optional-transitive-missing";
-        Inspection.RootIdentity finalIdentity = rootIdentity(root);
-        if (!rootIdentity.equals(finalIdentity)) {
-            throw new IOException("application root changed during static inspection");
-        }
         return new Inspection(root.toString(), products, build, confidence, rootIdentity);
     }
 
