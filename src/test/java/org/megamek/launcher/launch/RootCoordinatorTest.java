@@ -34,13 +34,21 @@
 package org.megamek.launcher.launch;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -54,6 +62,78 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RootCoordinatorTest {
     @TempDir Path temp;
+
+    /** Issue #90: a folder let the user create the lock file but not reopen it for writing. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void lockFileTheUserCannotReopenForWritingIsReplaced() throws Exception {
+        Path root = Files.createDirectory(temp.resolve("unwritable-app"));
+        Path coordination = temp.resolve("unwritable-coordination");
+        try (RootCoordinator.Lease ignored = new RootCoordinator(coordination)
+                .acquireForLaunch(root)) {
+            // Creates the lock file.
+        }
+        Path lock = onlyLockFile(coordination);
+        for (int launch = 0; launch < 2; launch++) {
+            makeReadOnlyForOwner(lock);
+            assertThrows(AccessDeniedException.class, () -> FileChannel.open(lock,
+                    StandardOpenOption.WRITE).close());
+            String launchId;
+            try (RootCoordinator.Lease lease = new RootCoordinator(coordination)
+                    .acquireForLaunch(root)) {
+                lease.markLaunchStarting();
+                launchId = lease.launchId();
+                lease.markChild(ProcessIdentity.of(ProcessHandle.current()));
+            }
+            // The game ran and exited: reopening the lock after it is where the launcher failed.
+            makeReadOnlyForOwner(lock);
+            try (RootCoordinator.Lease cleanup = new RootCoordinator(coordination)
+                    .acquireForLaunch(root)) {
+                cleanup.clearLaunchMarker(launchId);
+            }
+        }
+        try (RootCoordinator.Lease ignored = new RootCoordinator(coordination)
+                .acquire(root, false)) {
+            // No launch is left behind.
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void heldLockFileIsNeverReplaced() throws Exception {
+        Path root = Files.createDirectory(temp.resolve("held-app"));
+        Path coordination = temp.resolve("held-coordination");
+        try (RootCoordinator.Lease held = new RootCoordinator(coordination).acquire(root, false)) {
+            Path lock = onlyLockFile(coordination);
+            makeReadOnlyForOwner(lock);
+            assertThrows(AccessDeniedException.class, () -> new RootCoordinator(coordination)
+                    .acquire(root, false));
+            assertTrue(Files.exists(lock, LinkOption.NOFOLLOW_LINKS));
+        }
+        try (RootCoordinator.Lease ignored = new RootCoordinator(coordination)
+                .acquire(root, false)) {
+            // Released, so the unwritable file can now be replaced.
+        }
+    }
+
+    private static Path onlyLockFile(Path coordination) throws IOException {
+        try (var files = Files.list(coordination)) {
+            return files.filter(path -> path.toString().endsWith(".lock"))
+                    .findFirst().orElseThrow();
+        }
+    }
+
+    /** Leaves the file's owner, its only grantee, able to read it but not to write it. */
+    private static void makeReadOnlyForOwner(Path file) throws IOException {
+        AclFileAttributeView view = Files.getFileAttributeView(file, AclFileAttributeView.class);
+        view.setAcl(List.of(AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(view.getOwner())
+                .setPermissions(AclEntryPermission.READ_DATA, AclEntryPermission.READ_ATTRIBUTES,
+                        AclEntryPermission.READ_NAMED_ATTRS, AclEntryPermission.READ_ACL,
+                        AclEntryPermission.SYNCHRONIZE)
+                .build()));
+    }
 
     @Test
     void multipleChildrenAreIndependentAndEveryLiveChildBlocksMutations() throws Exception {
