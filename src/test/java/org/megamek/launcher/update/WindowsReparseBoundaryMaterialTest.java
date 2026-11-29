@@ -162,6 +162,8 @@ class WindowsReparseBoundaryMaterialTest {
                     () -> StrictPathSafety.deleteOwnedTree(whole, "refusing: "));
 
             assertEquals("untouched", Files.readString(outside.resolve("marker")));
+            assertEquals("owned", Files.readString(owned.resolve("file")),
+                    "a refused cleanup removes nothing, including ownership markers");
         } finally {
             Files.deleteIfExists(inside);
             Files.deleteIfExists(whole);

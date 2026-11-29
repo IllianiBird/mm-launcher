@@ -47,12 +47,19 @@ public final class StrictPathSafety {
     }
 
     /**
-     * Deletes a tree the launcher created. A link, junction, or other special entry stops the
-     * delete before it is entered, so nothing outside the tree is touched. Windows reports a
-     * junction as a directory, so a plain {@code Files.walk} would empty its target first.
+     * Deletes a tree the launcher created. A link, junction, or other special entry anywhere in
+     * the tree refuses the whole delete before anything is removed, so a refused cleanup leaves
+     * the tree (and any ownership marker in it) intact, and nothing outside it is touched. Windows
+     * reports a junction as a directory, so a plain {@code Files.walk} would empty its target.
      */
     public static void deleteOwnedTree(Path root, String refusal) throws IOException {
         if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
+        walkOwnedTree(root, refusal, false);
+        walkOwnedTree(root, refusal, true);
+    }
+
+    private static void walkOwnedTree(Path root, String refusal, boolean delete)
+            throws IOException {
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attrs)
@@ -65,7 +72,7 @@ public final class StrictPathSafety {
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
                     throws IOException {
                 refuseSpecial(file, attrs, refusal);
-                Files.delete(file);
+                if (delete) Files.delete(file);
                 return FileVisitResult.CONTINUE;
             }
 
@@ -73,7 +80,7 @@ public final class StrictPathSafety {
             public FileVisitResult postVisitDirectory(Path directory, IOException failure)
                     throws IOException {
                 if (failure != null) throw failure;
-                Files.delete(directory);
+                if (delete) Files.delete(directory);
                 return FileVisitResult.CONTINUE;
             }
         });
