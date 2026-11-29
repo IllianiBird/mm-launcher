@@ -203,7 +203,8 @@ public final class RealUpdateService {
             OfficialRepository repository = OfficialRepository.parse(source.repository());
             try (VerifiedPackageFetcher.Workspace workspace =
                          new VerifiedPackageFetcher(transport).fetch(repository, source.tag(),
-                                 receipts.metadataDirectory(current.registry()),
+                                 PackageStagingLocation.parentFor(current.root(),
+                                         receipts.metadataDirectory(current.registry()), data),
                                  ".repair-download-", progress,
                                  new VerifiedPackageFetcher.ExpectedAsset(source.assetName(),
                                          source.assetSize(), null), context)) {
@@ -342,9 +343,12 @@ public final class RealUpdateService {
                 }
                 OfficialRepository repository =
                         OfficialRepository.parse(current.current().repository());
+                Path workspaceParent = PackageStagingLocation.parentFor(current.root(),
+                        receipts.metadataDirectory(current.registry()),
+                        registries.read(current.registry()));
                 try (VerifiedPackageFetcher.Workspace workspace =
                              new VerifiedPackageFetcher(transport).fetch(repository, targetTag,
-                                     receipts.metadataDirectory(current.registry()),
+                                     workspaceParent,
                                      ".apply-download-", progress,
                                      new VerifiedPackageFetcher.ExpectedAsset(
                                              expectedAssetName, expectedSize, expectedDigest),

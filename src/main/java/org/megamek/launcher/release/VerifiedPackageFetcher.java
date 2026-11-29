@@ -68,20 +68,35 @@ public final class VerifiedPackageFetcher {
     private static final String BUNDLE = "org.megamek.launcher.services";
     private static final int MAX_REDIRECTS = 5;
     private static final Duration OVERALL_TIMEOUT = Duration.ofHours(2);
+    // The download, one unpacked copy (larger than the compressed package) and some headroom.
+    private static final long SPACE_PER_PACKAGE_BYTE = 3;
     private final ReleaseTransport transport;
     private final ReleaseCatalog catalog;
     private final SafeTarExtractor extractor;
+    private final SpaceProbe space;
+
+    /** Reports the bytes this process may still write in a folder. */
+    @FunctionalInterface
+    interface SpaceProbe {
+        long usableSpace(Path folder) throws IOException;
+    }
 
     public VerifiedPackageFetcher(ReleaseTransport transport) {
         this(transport, new SafeTarExtractor());
     }
 
     VerifiedPackageFetcher(ReleaseTransport transport, SafeTarExtractor extractor) {
+        this(transport, extractor, folder -> Files.getFileStore(folder).getUsableSpace());
+    }
+
+    VerifiedPackageFetcher(ReleaseTransport transport, SafeTarExtractor extractor,
+                           SpaceProbe space) {
         this.transport = transport;
         // The exact-release reads here are the last check before a transfer or Apply, so they
         // must see a release that was withdrawn or replaced moments ago.
         this.catalog = new ReleaseCatalog(transport.fresh());
         this.extractor = extractor;
+        this.space = space;
     }
 
     /** Reads bounded JSON metadata without creating a package workspace or extracting anything. */
@@ -188,6 +203,7 @@ public final class VerifiedPackageFetcher {
             ReleaseCatalog.Asset selected = catalog.selectInstallAsset(repository, release);
             ReleaseCatalog.Asset asset = resolveExpectedAsset(release, selected, expected);
             release = ReleaseCatalog.withAsset(release, selected, asset);
+            requireSpace(safeParent, asset.size());
             Path staging = createOwnedStaging(safeParent, stagingPrefix);
             try {
                 Path archive = staging.resolve("package.tar.gz");
@@ -250,6 +266,13 @@ public final class VerifiedPackageFetcher {
         workspace.verifyArchive(expected, context);
         progress.printf("REUSING already-downloaded %,d byte package; no second package download%n",
                 freshAsset.size());
+        // Apply never uses the inspection copy, so free its space before unpacking again. A
+        // failure here is left for the workspace's own cleanup to report.
+        try {
+            deleteOwnedTree(workspace.extracted);
+        } catch (IOException retained) {
+            progress.println("Inspection copy kept until cleanup: " + retained.getMessage());
+        }
         context.phase(OperationPhase.PREPARE_INSTALL,
                 LocalizedText.of(BUNDLE, "VerifiedPackageFetcher.extractingRetained"));
         Path extracted = extractor.extract(workspace.archive, workspace.staging.resolve("apply-expanded"),
@@ -336,6 +359,19 @@ public final class VerifiedPackageFetcher {
                 }
             }
         }
+    }
+
+    private void requireSpace(Path folder, long packageSize) throws IOException {
+        long required = packageSize > Long.MAX_VALUE / SPACE_PER_PACKAGE_BYTE
+                ? Long.MAX_VALUE : packageSize * SPACE_PER_PACKAGE_BYTE;
+        long available;
+        try {
+            available = space.usableSpace(folder);
+        } catch (IOException unknown) {
+            // Some drives cannot report free space; the download then fails as before if full.
+            return;
+        }
+        if (available < required) throw new NotEnoughSpaceException(folder, required, available);
     }
 
     private static Path createOwnedStaging(Path parent, String prefix) throws IOException {

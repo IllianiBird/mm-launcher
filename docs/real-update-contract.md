@@ -90,7 +90,8 @@ prepare-install/Apply/recover/cleanup/final phases; control flow never parses pr
 The prepared handle's await-consent boundary is internal in the GUI because consent was already
 given before package transfer.
 Prepared GUI cancellation remains available while refreshing metadata, re-hashing the retained
-archive, re-extracting, rebuilding ownership, and replanning. The atomic cutoff runs before
+archive, re-extracting, rebuilding ownership, and replanning. The inspection copy is removed before
+re-extracting, so only one unpacked copy exists at a time. The atomic cutoff runs before
 `transact` and therefore before `.mm-launcher-update`, `pending.json`, a transaction UUID, or a
 journal can be created. If cancellation wins, Apply has no root/registry/current-state publication
 and the prepared handle performs exact non-cancellable cleanup. If transaction entry wins, the

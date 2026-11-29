@@ -976,6 +976,45 @@ class LauncherSwingSmokeTest {
 
     @Test
     @org.junit.jupiter.api.Tag("native-gui")
+    void progressDialogShowsNotEnoughSpaceAsAPlainResult() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(),
+                "actual Swing progress controls require a display");
+        LauncherFrame frame = onEdt(() ->
+                new LauncherFrame(new LauncherServices(temp.resolve("no-space.json"))));
+        AtomicReference<OperationProgressDialog> holder = new AtomicReference<>();
+        org.megamek.launcher.release.NotEnoughSpaceException noSpace =
+                new org.megamek.launcher.release.NotEnoughSpaceException(
+                        temp, 3_000_000_000L, 1_800_000_000L);
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                frame.setVisible(true);
+                OperationProgressDialog dialog = new OperationProgressDialog(
+                        frame, "Updating", "noSpaceLog", () -> {
+                        });
+                JButton repair = new JButton("Open installations");
+                repair.setName("noSpaceRepairButton");
+                dialog.addActionButton(repair);
+                dialog.setHeading("Update failed — recovery may be required");
+                dialog.showFailure(new IOException("preview failed", noSpace), null);
+                holder.set(dialog);
+                dialog.setVisible(true);
+            });
+
+            OperationProgressDialog dialog = holder.get();
+            assertEquals("Not enough disk space", findLabel(dialog, "operationPhaseLabel").getText());
+            assertEquals("Not enough disk space", dialog.getTitle());
+            String detail = findLabel(dialog, "operationProgressDetail").getText();
+            assertTrue(detail.contains("Free up " + OperationProgressDialog.humanSize(1_200_000_000L)
+                    + " on " + noSpace.location() + " and try again."), detail);
+            assertFalse(find(dialog, "operationViewDetailsButton").isVisible());
+            assertFalse(find(dialog, "noSpaceRepairButton").isVisible());
+        } finally {
+            dispose(frame);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Tag("native-gui")
     void progressDialogShowsAtomicCutoffReasonAndDeniesLateCancellation()
             throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(),

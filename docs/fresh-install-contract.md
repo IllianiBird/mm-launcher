@@ -185,6 +185,10 @@ verified official bytes. Record-authorized archives must also report the expecte
 
 ## Failure and recovery
 
+Before downloading, the launcher checks that the destination's drive has three times the package
+size free. If not, nothing is written and the result is "Not enough disk space" with the amount to
+free.
+
 Ordinary pre-publication failures remove only this operation's staging tree. Abrupt process or
 machine termination can leave a sibling named `.mm-launcher-install-<uuid>`; it is private staging,
 not a supported installation, and this milestone intentionally has no general cleanup command.
