@@ -144,9 +144,22 @@ record RootSnapshot(String canonicalRoot, RootIdentity rootIdentity,
                 rootAfter.fileKey() == null ? null : rootAfter.fileKey().toString(),
                 rootAfter.creationTime().toMillis(), rootAfter.lastModifiedTime().toMillis());
         if (!identity.equals(finalIdentity)) {
-            throw new IOException(scan.subject + " changed while it was being verified");
+            throw new IOException(scan.subject + " changed while it was being verified ("
+                    + changes(identity, finalIdentity) + ")");
         }
         return new RootSnapshot(root.toString(), identity, entries);
+    }
+
+    private static String changes(RootIdentity before, RootIdentity after) {
+        List<String> changed = new ArrayList<>();
+        if (!Objects.equals(before.fileKey(), after.fileKey())) changed.add("file key");
+        if (before.creationMillis() != after.creationMillis()) {
+            changed.add("created " + before.creationMillis() + " -> " + after.creationMillis());
+        }
+        if (before.modifiedMillis() != after.modifiedMillis()) {
+            changed.add("modified " + before.modifiedMillis() + " -> " + after.modifiedMillis());
+        }
+        return String.join(", ", changed);
     }
 
     private static BasicFileAttributes attributes(Path path) throws IOException {
