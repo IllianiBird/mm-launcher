@@ -74,6 +74,10 @@ public final class BugReport {
     static final String FIELD_JAVA_MAX_MEMORY = "java-max-memory";
     static final String FIELD_LOCALE = "locale";
 
+    /** Fields of the suite's own {@code bug_report.yml}, shared by MegaMek, MegaMekLab and MekHQ. */
+    static final String GAME_FIELD_VERSION = "custom-megamek-version";
+    static final String GAME_FIELD_LOG_EXCERPT = "log-excerpt";
+
     static final String SYSTEM_INFO_ENTRY = "system-info.txt";
     static final String OPERATION_LOGS_ENTRY = "operation-logs.txt";
 
@@ -174,15 +178,39 @@ public final class BugReport {
         fields.put(FIELD_SYSTEM_MEMORY, environment.systemMemory());
         fields.put(FIELD_JAVA_MAX_MEMORY, environment.javaMaxMemory());
         fields.put(FIELD_LOCALE, environment.locale());
+        return prefilledForm(ISSUE_FORM_URL, fields);
+    }
+
+    /**
+     * The bug form of the game {@code repository}, such as {@code MegaMek/mekhq}, for a crash
+     * inside that game. The suite's forms share their field ids. Only details true of the game
+     * are filled in: the launcher's Java and memory are not the game's, so they are left out.
+     *
+     * @param suiteVersion the installation's version, or {@code null} if unknown
+     * @param crashSummary a few English lines describing the crash, without folder paths
+     */
+    public static URI gameIssueForm(String repository, String suiteVersion,
+                                    Environment environment, String crashSummary) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        if (suiteVersion != null && !suiteVersion.isBlank()) {
+            fields.put(GAME_FIELD_VERSION, suiteVersion);
+        }
+        fields.put(FIELD_OPERATING_SYSTEM, environment.operatingSystem());
+        fields.put(FIELD_LOCALE, environment.locale());
+        fields.put(GAME_FIELD_LOG_EXCERPT, crashSummary);
+        return prefilledForm("https://github.com/" + repository + "/issues/new", fields);
+    }
+
+    private static URI prefilledForm(String form, Map<String, String> fields) {
         StringJoiner query = new StringJoiner("&");
         query.add("template=" + TEMPLATE);
         for (Map.Entry<String, String> field : fields.entrySet()) {
             query.add(field.getKey() + "=" + URLEncoder.encode(
                     SanitizedErrors.text(field.getValue()), StandardCharsets.UTF_8));
         }
-        String prefilled = ISSUE_FORM_URL + "?" + query;
+        String prefilled = form + "?" + query;
         return URI.create(prefilled.length() <= MAX_URL_LENGTH ? prefilled
-                : ISSUE_FORM_URL + "?template=" + TEMPLATE);
+                : form + "?template=" + TEMPLATE);
     }
 
     public static String systemInfo(Environment environment) {

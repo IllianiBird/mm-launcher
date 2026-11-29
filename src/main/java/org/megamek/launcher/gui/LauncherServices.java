@@ -48,6 +48,7 @@ import org.megamek.launcher.internationalization.I18n;
 import org.megamek.launcher.internationalization.LocalizedIOException;
 import org.megamek.launcher.internationalization.LocalizedText;
 import org.megamek.launcher.launch.ApplicationLauncher;
+import org.megamek.launcher.launch.GameCrash;
 import org.megamek.launcher.launch.JavaRuntime;
 import org.megamek.launcher.launch.LaunchObserver;
 import org.megamek.launcher.launch.LaunchOptions;
@@ -94,6 +95,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -812,6 +814,25 @@ public class LauncherServices {
         JavaRuntime.CurrentJava java = configuredGameJava(current);
         return applicationLauncher.launch(current, product, java,
                 launchOptions.read().effective(current.id()), observer);
+    }
+
+    /**
+     * The crash that ended {@code product}, or {@code null} for an ordinary exit or error. Reads
+     * only the installation and temporary folders, so it never fails the launch.
+     *
+     * @param launchedAt when the launch began, before {@link #launch} was called
+     */
+    public GameCrash gameCrash(InstallationRecord record, String product, int exitCode,
+                               Instant launchedAt) {
+        String mainClass = record.products().stream()
+                .filter(item -> item.key().equals(product)).map(Product::mainClass)
+                .findFirst().orElse(null);
+        try {
+            return GameCrash.detect(Path.of(record.canonicalRoot()), mainClass, exitCode,
+                    launchedAt);
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
     }
 
     public LaunchOptionsStore.Document launchOptions() throws IOException {

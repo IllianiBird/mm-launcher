@@ -294,7 +294,11 @@ diagnostics ZIP…** (sanitized system details and operation logs, written off t
 temporary file, with a replace confirmation) and the primary **Open bug report form**, which opens
 the repository's `bug_report.yml` form with environment fields prefilled and never sets `labels`.
 It points game problems to each program's own Help → Report a Bug and offers **Ask on Discord**.
-Error dialogs offer the same helper through a **Report this problem** link. The Game Java
+Error dialogs offer the same helper through a **Report this problem** link. A game that exits with
+an error after Java crashed inside it (a new `hs_err_pid*.log` naming the game, in its installation
+folder or else the temporary folder, or a Windows `0xC…` crash status) shows **\<game\> crashed**
+instead of **Game exited with code N**: the exit code in hex with a plain meaning, the crash log
+and logs folder paths, and a **Report this problem** link to that game's prefilled bug form. The Game Java
 selector uses the same launcher styling. No Java download, installation,
 bundle, or generic Save settings action exists; Java acquisition remains deferred.
 

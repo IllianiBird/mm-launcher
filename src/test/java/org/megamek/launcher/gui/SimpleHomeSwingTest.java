@@ -979,6 +979,37 @@ class SimpleHomeSwingTest {
         }
     }
 
+    @Test
+    @org.junit.jupiter.api.Tag("native-gui")
+    void gameCrashIsShownAsTheGamesCrashAndReportedToTheGame() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(),
+                "actual Swing controls require a display");
+        FakeServices services = new FakeServices(temp.resolve("crash.json"));
+        services.installed = true;
+        services.launchExitCode = 0xC000041D;
+        LauncherFrame frame = onEdt(() -> new LauncherFrame(services));
+        try {
+            SwingUtilities.invokeAndWait(frame::showWindow);
+            SwingTestSupport.awaitSettled(frame);
+            SwingUtilities.invokeAndWait(() -> frame.launchDirectly(services.first, "mekhq"));
+            JDialog crashed = waitDialog(frame, "MekHQ crashed");
+            String details = onEdt(() -> ((JTextArea) find(crashed, "errorDetails")).getText());
+            assertTrue(details.contains("Java crashed inside MekHQ"), details);
+            assertTrue(details.contains("Exit code: 0xC000041D, a crash in a window callback"),
+                    details);
+            assertTrue(details.contains("Game logs folder: "
+                    + Path.of(services.first.canonicalRoot()).resolve("logs")), details);
+            JButton report = find(crashed, "reportErrorButton");
+            assertEquals("Opens the MekHQ bug report form",
+                    report.getAccessibleContext().getAccessibleDescription(),
+                    "the report link leads to the game's tracker, not the launcher's");
+            assertNoShowingDialog(frame, "Game exited with code -1073740771");
+            SwingUtilities.invokeAndWait(crashed::dispose);
+        } finally {
+            dispose(frame);
+        }
+    }
+
     private static int pickerChannelCount(LauncherFrame frame) throws Exception {
         SwingUtilities.invokeAndWait(frame::downloadDialog);
         JDialog picker = waitFor(() -> {
@@ -2316,6 +2347,7 @@ class SimpleHomeSwingTest {
         private volatile boolean launched;
         /** When set, the launched game keeps running until the test counts it down. */
         private volatile CountDownLatch launchExit;
+        private volatile int launchExitCode;
         private volatile InstallationRecord previewedRecord;
         private volatile LaunchOptions previewedOverrides;
         private volatile String previewedProduct;
@@ -2678,7 +2710,7 @@ class SimpleHomeSwingTest {
             if (exit != null && !exit.await(30, TimeUnit.SECONDS)) {
                 throw new IOException("The test never let the launched game exit");
             }
-            return 0;
+            return launchExitCode;
         }
 
         private static InstallationRecord record(String suffix, String name, Path root,

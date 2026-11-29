@@ -71,4 +71,12 @@ public enum OfficialRepository {
         }
         throw new IOException("application must be one of: megamek, mekhq, lab");
     }
+
+    /** The repository whose program has product key {@code product}, or {@code null}. */
+    public static OfficialRepository forProduct(String product) {
+        for (OfficialRepository repository : values()) {
+            if (repository.requiredProduct.equals(product)) return repository;
+        }
+        return null;
+    }
 }

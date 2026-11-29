@@ -84,6 +84,33 @@ class BugReportTest {
     }
 
     @Test
+    void gameIssueFormOpensTheGamesFormWithOnlyTheGamesDetails() {
+        URI form = BugReport.gameIssueForm("MegaMek/mekhq", "0.51.01.5", FIXTURE,
+                "Java crashed inside MekHQ, so it closed.\nExit code: 0xC000041D");
+        assertTrue(form.toString().startsWith(
+                "https://github.com/MegaMek/mekhq/issues/new?template=bug_report.yml&"));
+        Map<String, String> query = query(form);
+        assertEquals("0.51.01.5", query.get(BugReport.GAME_FIELD_VERSION));
+        assertEquals("Windows 11 (10.0.26200) amd64", query.get(BugReport.FIELD_OPERATING_SYSTEM));
+        assertEquals("en-CA", query.get(BugReport.FIELD_LOCALE));
+        assertEquals("Java crashed inside MekHQ, so it closed.\nExit code: 0xC000041D",
+                query.get(BugReport.GAME_FIELD_LOG_EXCERPT));
+        assertFalse(query.containsKey(BugReport.FIELD_JAVA_VERSION),
+                "the launcher's Java is not the game's");
+        assertFalse(query.containsKey(BugReport.FIELD_JAVA_MAX_MEMORY));
+        assertFalse(query.containsKey("labels"));
+    }
+
+    @Test
+    void gameIssueFormLeavesAnUnknownVersionBlankAndFallsBackWhenTooLong() {
+        assertFalse(query(BugReport.gameIssueForm("MegaMek/megamek", null, FIXTURE, "crash"))
+                .containsKey(BugReport.GAME_FIELD_VERSION));
+        assertEquals("https://github.com/MegaMek/megameklab/issues/new?template=bug_report.yml",
+                BugReport.gameIssueForm("MegaMek/megameklab", "1", FIXTURE, "\u00e9".repeat(2000))
+                        .toString());
+    }
+
+    @Test
     void overlongDetailsFallBackToThePlainForm() {
         URI form = BugReport.issueForm(new BugReport.Environment("x".repeat(4000),
                 "Portable archive", "y".repeat(4000), "z", "16 threads", "32 GB (18 GB free)",
