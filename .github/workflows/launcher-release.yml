@@ -1,12 +1,29 @@
 # Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
 # SPDX-License-Identifier: GPL-3.0-or-later
 name: Publish launcher release
+run-name: Publish launcher release - ${{ inputs.release }} (${{ github.ref_name }})
 
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: >-
+          experimental: next build from main as a prerelease for opted-in launchers.
+          core: next hotfix from the selected releases/<major.minor> branch.
+          cut-core: start a Core line from main, then move main to the next line.
+        type: choice
+        required: true
+        default: experimental
+        options:
+          - experimental
+          - core
+          - cut-core
 
 permissions:
   contents: read
+
+env:
+  RELEASE_TYPE: ${{ inputs.release }}
 
 concurrency:
   group: launcher-stable-release
@@ -61,10 +78,10 @@ jobs:
           APPLE_INSTALLER_P12_PASSWORD: ${{ secrets.APPLE_INSTALLER_P12_PASSWORD }}
           APPLE_NOTARY_PRIVATE_KEY: ${{ secrets.APPLE_NOTARY_PRIVATE_KEY }}
         run: python3 -B scripts/launcher_apple.py plan
-      - name: Validate official main source and next unused patch version
+      - name: Validate release type, dispatched branch and next unused patch version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B scripts/launcher_release.py prepare
+        run: python3 -B scripts/launcher_release.py prepare --release "$RELEASE_TYPE"
       - name: Create repository-scoped release bot token
         id: release-bot
         uses: actions/create-github-app-token@v2
@@ -74,11 +91,11 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: mm-launcher
           permission-contents: write
-      - name: Prepare version-only candidate outside main
+      - name: Prepare version-only candidate outside release branches
         id: candidate
         env:
           GH_TOKEN: ${{ steps.release-bot.outputs.token }}
-        run: python3 -B scripts/launcher_release.py candidate
+        run: python3 -B scripts/launcher_release.py candidate --release "$RELEASE_TYPE"
 
   installers:
     needs: prepare
@@ -239,7 +256,7 @@ jobs:
           artifact-ids: ${{ needs.release-assets.outputs.verification_artifact_id }}
           path: build/signing-verification
           merge-multiple: true
-      - name: Validate and publish the complete stable launcher release
+      - name: Validate and publish the complete launcher release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -254,7 +271,7 @@ jobs:
             signing+=(--apple-verification build/signing-verification/apple-verification
                       --apple-team-id "$APPLE_TEAM_ID" --apple-signing-identity "$APPLE_IDENTITY")
           fi
-          python3 -B scripts/launcher_release.py publish \
+          python3 -B scripts/launcher_release.py publish --release "$RELEASE_TYPE" \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --assets build/release --windows-signing "$WINDOWS_SIGNING" \
             --macos-signing "$MACOS_SIGNING" "${signing[@]}"
@@ -276,7 +293,7 @@ jobs:
             signing+=(--apple-verification build/signing-verification/apple-verification
                       --apple-team-id "$APPLE_TEAM_ID" --apple-signing-identity "$APPLE_IDENTITY")
           fi
-          python3 -B scripts/launcher_release.py record \
+          python3 -B scripts/launcher_release.py record --release "$RELEASE_TYPE" \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --assets build/release --provenance build/launcher-release-provenance.json \
             --windows-signing "$WINDOWS_SIGNING" --macos-signing "$MACOS_SIGNING" "${signing[@]}"
@@ -328,7 +345,7 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: mm-launcher
           permission-contents: write
-      - name: Confirm published release and synchronize main
+      - name: Confirm published release and synchronize its branches
         env:
           GH_TOKEN: ${{ steps.release-bot.outputs.token }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -344,7 +361,7 @@ jobs:
             signing+=(--apple-verification build/signing-verification/apple-verification
                       --apple-team-id "$APPLE_TEAM_ID" --apple-signing-identity "$APPLE_IDENTITY")
           fi
-          python3 -B scripts/launcher_release.py finalize \
+          python3 -B scripts/launcher_release.py finalize --release "$RELEASE_TYPE" \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --base "$RELEASE_BASE" --assets build/release \
             --windows-signing "$WINDOWS_SIGNING" --macos-signing "$MACOS_SIGNING" "${signing[@]}"

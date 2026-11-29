@@ -154,9 +154,10 @@ authoritative value on failure. Imported, incomplete, corrupt, missing-channel, 
 ineligible records show no checkbox. The action menu has no update-check editor.
 
 The title bar shows the packaged launcher version (0.14.5) or identifies a development build. Settings
-uses equal-width, top-aligned columns at wide window sizes: Game Java, Diagnostics, and
-Launcher update (supported native installations) on the left; the launcher-wide Launch options
-form on the right. At narrow sizes these groups stack in that reading order, with the bottom navigation
+uses equal-width, top-aligned columns at wide window sizes: Appearance, Releases (titled
+**Releases and updates** on supported native installations), Game Java, and Diagnostics on the
+left; the launcher-wide Launch options form on the right. At the default window size neither
+column scrolls. At narrow sizes these groups stack in that reading order, with the bottom navigation
 remaining visible and the sections scrolling vertically as needed. Settings utility buttons
 share the dimensions needed by their longest label; Diagnostics holds **View logs** and **Report a
 bug**. News titles, All news, Join Discord,
@@ -202,27 +203,30 @@ curtain. Only the GUI start greets; `showWindow()` alone does not. With **Play i
 off, the greeting, openings and sweep are all skipped: the GUI start keeps the window hidden
 until Home has loaded and then shows it on Home, and the launcher comes back from a game without
 the opening or sweep, while launching still shows the card.
-Settings starts with **Appearance**: a Dark/Light theme select and **Play intro animation** (on by
-default). A theme change applies immediately, re-renders the current page,
+Settings starts with **Appearance**: a Dark/Light **Theme** select and a **Language** select side
+by side at one shared width, then **Play intro animation** (on by default). A theme change applies immediately, re-renders the current page,
 and is saved off the event-dispatch thread; a failed save reports an error without reverting the
 visible appearance. The intro option applies from the next opening and is saved off the
 event-dispatch thread in launcher settings (schema 7 and later; older schemas read as on). High
 contrast is not offered until the design tokens define it.
-Appearance ends with **Language**: **System language** (the default) or English, Deutsch, Русский
+**Language** offers **System language** (the default) or English, Deutsch, Русский
 and Español, each named in its own language, in the same order as MegaMek's language choices. The
 choice is saved off the event-dispatch thread in launcher settings (schema 8; older schemas read as
-the system language) and takes effect the next time the launcher opens, as the note under it
-says. A language without a translation for some text shows that text in English. See
+the system language) and takes effect the next time the launcher opens. The **Language** select
+carries that as its tooltip; the note saying so appears under it only while the choice differs
+from the language the launcher opened in. A language without a translation for some text shows that text in English. See
 [localization](localization.md).
 Loading and error states keep the same layout; there is no global automatic-check control.
 **Releases** follows Appearance. It
-offers **Show Experimental releases** (off by default) with the warning that Experimental builds
-help us test and may break things. Ticking it opens a confirmation (**Show Experimental
+offers **Show Experimental game releases** (off by default) with the warning that Experimental builds
+help us test and may break things. Ticking it opens a confirmation (**Show Experimental game
 releases?**) that repeats that Experimental releases are for testing and features may break or be
 incomplete; **Cancel** or Escape leaves it unticked and saves nothing. Unticking needs no
 confirmation. The option is saved off the event-dispatch thread in launcher
 settings (schema 5 and later). It only adds Experimental to quick install, **Install another version**, and
-adoption; it never changes an installed copy's channel.
+adoption; it never changes an installed copy's channel. On supported native installations the
+section is titled **Releases and updates** and also holds **Get Experimental launcher updates**
+under the game option, sharing the one warning, followed by **Check for launcher update**.
 
 Latest news appears on the managed home page as a corner-ticked panel (titled
 **Latest news**) in the top-right corner of the artwork. It loads up to three dated headlines from MegaMek's official Atom feed in the
@@ -342,7 +346,7 @@ and design-token controls. Its joined split control keeps
 **Install latest MekHQ Core** as the
 large primary action for the fixed current Core MekHQ all-three-program suite. A distinct
 arrow opens a look-and-feel popover with exactly **Install latest MegaMek Core** and
-**Install latest MegaMekLab Core**. Only when **Show Experimental releases** is on does it add
+**Install latest MegaMekLab Core**. Only when **Show Experimental game releases** is on does it add
 **Install latest MekHQ Experimental**, **Install latest MegaMek Experimental**, and
 **Install latest MegaMekLab Experimental**, in that order. Each
 available row shows its validated version. The popup contains neither a redundant MekHQ Core
@@ -438,7 +442,7 @@ example **MekHQ Core · 0.51.00.1** (accessible name **Install latest MekHQ Core
 metadata-only snapshot discovers bounded complete records and validates the three Core
 repository/channel targets, or all six when Experimental is shown. Repeated product release IDs
 are cached within the attempt. The main label and menu labels update atomically only on the
-current panel. Changing **Show Experimental releases** discards the snapshot.
+current panel. Changing **Show Experimental game releases** discards the snapshot.
 It never requests package bytes or writes state. Loading disables both install segments but not
 other onboarding. Offline results show **Version unavailable** and every menu row disabled as
 **(Unavailable)** plus the explicit Retry command. Partially available channels remain usable:
@@ -503,7 +507,7 @@ feel paints the field and arrow.
 
 One top row contains, in order, styled **Product**, styled **Release type**, and styled
 **Fetch releases** controls. It defaults to MekHQ/Core; there is no separate Browse mode. The
-Release type select offers Experimental only when **Show Experimental releases** is on. Above
+Release type select offers Experimental only when **Show Experimental game releases** is on. Above
 the row, the dialog says **Core releases are recommended for most players. Choose Core if you want
 to play the game.** When Experimental is offered it adds, in the warning color, **Experimental
 releases are for testing. Features may break or be incomplete.**
@@ -707,7 +711,7 @@ managed-incomplete/corrupt, and recovery-pending cards never show it.
 
 The compact first screen shows one **Program (Version)** line and a styled update-channel selector
 with Core selected by default; Experimental is the only alternative and appears only when
-**Show Experimental releases** is on. **Continue** comes first and **Cancel** last, following
+**Show Experimental game releases** is on. **Continue** comes first and **Cancel** last, following
 the dialog button rule; Escape cancels and Enter continues. No network
 request occurs until Continue. Continue searches bounded GitHub release-list metadata for the
 detected official repository and automatically prepares the copy only when one safe immutable tag
@@ -738,7 +742,7 @@ plain copy identifies the version's current canonical channel and confirms that 
 and its only actions are a direct styled **Try Core** / **Try Experimental** retry and
 **Close**. Retry uses the same record, suggestion, and dialog generation with the canonical
 channel. It neither exposes logs/technical details nor mislabels a file-comparison failure as a
-channel mismatch. When the canonical channel is Experimental and **Show Experimental releases**
+channel mismatch. When the canonical channel is Experimental and **Show Experimental game releases**
 is off, there is no retry: the copy tells the player to turn the option on in Settings first,
 **Close** is the only action, and adoption never prepares a channel that is not offered.
 Both the channel-mismatch and ineligible result dialogs are fixed-size (not resizable),

@@ -388,6 +388,20 @@ public class LauncherServices {
         settings.writeShowExperimental(showExperimental);
     }
 
+    /** Whether this launcher also updates to its own Experimental builds; unreadable settings keep Core. */
+    boolean experimentalLauncherUpdates() {
+        try {
+            return settings.read().experimentalLauncherUpdates();
+        } catch (IOException | RuntimeException error) {
+            return false;
+        }
+    }
+
+    void saveExperimentalLauncherUpdates(boolean experimental) throws IOException {
+        ensureRegistryParent();
+        settings.writeExperimentalLauncherUpdates(experimental);
+    }
+
     /** Whether the launcher plays its intro; unreadable settings keep it on. */
     boolean playIntro() {
         try {

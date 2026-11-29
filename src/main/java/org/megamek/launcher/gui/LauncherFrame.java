@@ -120,12 +120,16 @@ public final class LauncherFrame extends JFrame {
     private QuickInstallSnapshot firstLaunchSnapshot;
     private boolean showExperimental;
     private final LatestSettingSave<Boolean> showExperimentalSave;
+    private volatile boolean experimentalLauncherUpdates;
+    private final LatestSettingSave<Boolean> experimentalLauncherUpdatesSave;
     private boolean playIntro;
     /** The window waits to be shown until Home has loaded, when the intro is off. */
     private boolean showWhenLoaded;
     private final LatestSettingSave<Boolean> playIntroSave;
     /** The saved language, or {@code null} for the system language; it applies on the next start. */
     private String language;
+    /** The language saved when this window opened, which is the one it shows. */
+    private final String openedLanguage;
     private final LatestSettingSave<String> languageSave;
     private String firstLaunchMetadataFailure;
     /** The last version check worked but nothing offered has been released yet. */
@@ -208,9 +212,13 @@ public final class LauncherFrame extends JFrame {
         this.launcherUpdater = new LauncherSelfUpdate(services.releaseTransport());
         this.showExperimental = services.showExperimental();
         this.showExperimentalSave = new LatestSettingSave<>(services::saveShowExperimental);
+        this.experimentalLauncherUpdates = services.experimentalLauncherUpdates();
+        this.experimentalLauncherUpdatesSave =
+                new LatestSettingSave<>(services::saveExperimentalLauncherUpdates);
         this.playIntro = services.playIntro();
         this.playIntroSave = new LatestSettingSave<>(services::savePlayIntro);
         this.language = services.language();
+        this.openedLanguage = language;
         this.languageSave = new LatestSettingSave<>(services::saveLanguage);
         curtain.setIntro(playIntro);
         this.newsFeed = newsFeed;
@@ -2868,7 +2876,7 @@ public final class LauncherFrame extends JFrame {
         } else if (launcherSettings != null) {
             left.add(appearanceSection());
             left.add(Box.createVerticalStrut(guiScale.space("lg")));
-            left.add(releasesSection());
+            left.add(releasesSection(utilityButtons));
             left.add(Box.createVerticalStrut(guiScale.space("lg")));
             JPanel java = settingsSection("GameJava", I18n.getTextAt(BUNDLE, "LauncherFrame.gameJava"));
             JLabel runtime = new JLabel(I18n.getFormattedTextAt(BUNDLE, "LauncherFrame.javaVersion",
@@ -2928,18 +2936,6 @@ public final class LauncherFrame extends JFrame {
             diagnosticActions.add(report);
             diagnostics.add(diagnosticActions);
             left.add(diagnostics);
-            if (LauncherSelfUpdate.available() || LauncherSelfUpdate.notifyOnly()) {
-                left.add(Box.createVerticalStrut(guiScale.space("lg")));
-                JPanel updater = settingsSection("LauncherUpdate",
-                        I18n.getTextAt(BUNDLE, "LauncherFrame.launcherUpdate"));
-                JButton check = homeButton(I18n.getTextAt(BUNDLE, "LauncherFrame.checkForLauncherUpdate"),
-                        "checkLauncherUpdateButton");
-                check.setAlignmentX(Component.LEFT_ALIGNMENT);
-                check.addActionListener(event -> checkLauncherUpdate(true));
-                utilityButtons.add(check);
-                updater.add(check);
-                left.add(updater);
-            }
         } else {
             JLabel unavailable = new JLabel(I18n.getTextAt(BUNDLE, "LauncherFrame.settingsUnreadable"));
             unavailable.setName("settingsErrorMessage");
@@ -3102,25 +3098,77 @@ public final class LauncherFrame extends JFrame {
                 I18n.getTextAt(BUNDLE, "LauncherFrame.appearance"));
         LauncherAppearance current = LauncherAppearance.current();
         JLabel themeLabel = mutedSettingsLabel(I18n.getTextAt(BUNDLE, "LauncherFrame.theme"));
-        section.add(themeLabel);
-        section.add(Box.createVerticalStrut(guiScale.space("xs")));
         StyledComboBox<LauncherAppearance.Theme> theme =
                 new StyledComboBox<>(LauncherAppearance.Theme.values(), guiScale);
         theme.setName("appearanceThemeCombo");
         theme.setSelectedItem(current.theme());
         theme.getAccessibleContext().setAccessibleName(I18n.getTextAt(BUNDLE, "LauncherFrame.theme"));
         themeLabel.setLabelFor(theme);
-        theme.setAlignmentX(Component.LEFT_ALIGNMENT);
-        Dimension themeSize = theme.getPreferredSize();
-        themeSize.width = Math.max(themeSize.width, guiScale.scaleForGUI(180));
-        theme.setPreferredSize(themeSize);
-        theme.setMaximumSize(themeSize);
         theme.addActionListener(event -> {
             if (theme.getSelectedItem() instanceof LauncherAppearance.Theme selected) {
                 applyAppearance(LauncherAppearance.current().withTheme(selected));
             }
         });
-        section.add(theme);
+        JLabel languageLabel = mutedSettingsLabel(I18n.getText("Settings.language"));
+        List<LanguageChoice> choices = new ArrayList<>();
+        choices.add(new LanguageChoice(null, I18n.getText("Settings.language.system")));
+        for (String tag : I18n.LOCALE_CHOICES) {
+            choices.add(new LanguageChoice(tag, LanguageChoice.nativeName(tag)));
+        }
+        StyledComboBox<LanguageChoice> languages =
+                new StyledComboBox<>(choices.toArray(LanguageChoice[]::new), guiScale);
+        languages.setName("languageCombo");
+        choices.stream().filter(choice -> java.util.Objects.equals(choice.tag(), language))
+                .findFirst().ifPresent(languages::setSelectedItem);
+        languages.getAccessibleContext().setAccessibleName(I18n.getText("Settings.language"));
+        languages.setToolTipText(I18n.getText("Settings.language.restart"));
+        languageLabel.setLabelFor(languages);
+        languages.addActionListener(event -> {
+            if (languages.getSelectedItem() instanceof LanguageChoice selected) {
+                applyLanguage(selected.tag());
+            }
+        });
+        // Both pickers share one width, narrow enough to sit side by side in a two-column Settings page.
+        int pickerWidth = Math.max(guiScale.scaleForGUI(160),
+                Math.max(theme.getPreferredSize().width, languages.getPreferredSize().width));
+        for (JComponent picker : List.of(theme, languages)) {
+            Dimension size = new Dimension(pickerWidth, picker.getPreferredSize().height);
+            picker.setPreferredSize(size);
+            picker.setMaximumSize(size);
+            picker.setAlignmentX(Component.LEFT_ALIGNMENT);
+        }
+        String restart = I18n.getText("Settings.language.restart")
+                .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        JLabel languageNote = mutedSettingsLabel(
+                "<html><body style='width:" + pickerWidth + "px'>" + restart + "</body></html>");
+        languageNote.setName("languageRestartNote");
+        languageNote.getAccessibleContext().setAccessibleName(I18n.getText("Settings.language.restart"));
+        languageNote.setBorder(BorderFactory.createEmptyBorder(guiScale.space("xs"), 0, 0, 0));
+        // Shown only once a new language is waiting for the next start, so it never pads the layout.
+        languageNote.setVisible(!java.util.Objects.equals(language, openedLanguage));
+        languages.addActionListener(event -> {
+            boolean pending = languages.getSelectedItem() instanceof LanguageChoice selected
+                    && !java.util.Objects.equals(selected.tag(), openedLanguage);
+            if (languageNote.isVisible() != pending) {
+                languageNote.setVisible(pending);
+                section.revalidate();
+                section.repaint();
+            }
+        });
+        JPanel pickers = new JPanel() {
+            @Override
+            public Dimension getMaximumSize() {
+                return getPreferredSize();
+            }
+        };
+        pickers.setLayout(new BoxLayout(pickers, BoxLayout.X_AXIS));
+        pickers.setName("appearancePickers");
+        pickers.setOpaque(false);
+        pickers.setAlignmentX(Component.LEFT_ALIGNMENT);
+        pickers.add(settingsField(themeLabel, theme, null));
+        pickers.add(Box.createHorizontalStrut(guiScale.space("xl")));
+        pickers.add(settingsField(languageLabel, languages, languageNote));
+        section.add(pickers);
         section.add(Box.createVerticalStrut(guiScale.space("md")));
         JCheckBox intro = new MapCheckBox(I18n.getTextAt(BUNDLE, "LauncherFrame.playIntro"),
                 playIntro, guiScale);
@@ -3133,38 +3181,25 @@ public final class LauncherFrame extends JFrame {
                 I18n.getTextAt(BUNDLE, "LauncherFrame.playIntroDescription"));
         intro.addActionListener(event -> applyPlayIntro(intro.isSelected()));
         section.add(intro);
-        section.add(Box.createVerticalStrut(guiScale.space("md")));
-        JLabel languageLabel = mutedSettingsLabel(I18n.getText("Settings.language"));
-        section.add(languageLabel);
-        section.add(Box.createVerticalStrut(guiScale.space("xs")));
-        List<LanguageChoice> choices = new ArrayList<>();
-        choices.add(new LanguageChoice(null, I18n.getText("Settings.language.system")));
-        for (String tag : I18n.LOCALE_CHOICES) {
-            choices.add(new LanguageChoice(tag, LanguageChoice.nativeName(tag)));
-        }
-        StyledComboBox<LanguageChoice> languages =
-                new StyledComboBox<>(choices.toArray(LanguageChoice[]::new), guiScale);
-        languages.setName("languageCombo");
-        choices.stream().filter(choice -> java.util.Objects.equals(choice.tag(), language))
-                .findFirst().ifPresent(languages::setSelectedItem);
-        languages.getAccessibleContext().setAccessibleName(I18n.getText("Settings.language"));
-        languageLabel.setLabelFor(languages);
-        languages.setAlignmentX(Component.LEFT_ALIGNMENT);
-        Dimension languageSize = languages.getPreferredSize();
-        languageSize.width = Math.max(languageSize.width, guiScale.scaleForGUI(180));
-        languages.setPreferredSize(languageSize);
-        languages.setMaximumSize(languageSize);
-        languages.addActionListener(event -> {
-            if (languages.getSelectedItem() instanceof LanguageChoice selected) {
-                applyLanguage(selected.tag());
-            }
-        });
-        section.add(languages);
-        section.add(Box.createVerticalStrut(guiScale.space("xs")));
-        JLabel languageNote = mutedSettingsLabel(I18n.getText("Settings.language.restart"));
-        languageNote.setName("languageRestartNote");
-        section.add(languageNote);
         return section;
+    }
+
+    /** A label over its control, with an optional note under it, aligned to the top of a row. */
+    private JPanel settingsField(JLabel label, JComponent control, JComponent note) {
+        JPanel field = new JPanel() {
+            @Override
+            public Dimension getMaximumSize() {
+                return getPreferredSize();
+            }
+        };
+        field.setLayout(new BoxLayout(field, BoxLayout.Y_AXIS));
+        field.setOpaque(false);
+        field.setAlignmentY(Component.TOP_ALIGNMENT);
+        field.add(label);
+        field.add(Box.createVerticalStrut(guiScale.space("xs")));
+        field.add(control);
+        if (note != null) field.add(note);
+        return field;
     }
 
     /** A Language choice; {@code tag} is {@code null} for the system language. */
@@ -3208,9 +3243,11 @@ public final class LauncherFrame extends JFrame {
         }.execute();
     }
 
-    private JPanel releasesSection() {
-        JPanel section = settingsSection("Releases",
-                I18n.getTextAt(BUNDLE, "LauncherFrame.releases"));
+    /** Game release choices and, on released launchers, the launcher's own updates, sharing one warning. */
+    private JPanel releasesSection(List<JButton> utilityButtons) {
+        boolean launcherUpdates = LauncherSelfUpdate.available() || LauncherSelfUpdate.notifyOnly();
+        JPanel section = settingsSection("Releases", I18n.getTextAt(BUNDLE,
+                launcherUpdates ? "LauncherFrame.releasesAndUpdates" : "LauncherFrame.releases"));
         JCheckBox experimental = new MapCheckBox(
                 I18n.getTextAt(BUNDLE, "LauncherFrame.showExperimentalReleases"),
                 showExperimental, guiScale);
@@ -3232,13 +3269,81 @@ public final class LauncherFrame extends JFrame {
             applyShowExperimental(requested);
         });
         section.add(experimental);
+        if (launcherUpdates) {
+            section.add(Box.createVerticalStrut(guiScale.space("sm")));
+            section.add(experimentalLauncherUpdatesCheckbox());
+        }
         section.add(Box.createVerticalStrut(guiScale.space("xs")));
         JLabel warning = mutedSettingsLabel(
                 I18n.getTextAt(BUNDLE, "LauncherFrame.experimentalWarning"));
         warning.setName("experimentalReleasesWarning");
         warning.setForeground(LauncherTheme.WARNING);
         section.add(warning);
+        if (launcherUpdates) {
+            section.add(Box.createVerticalStrut(guiScale.space("lg")));
+            JButton check = homeButton(I18n.getTextAt(BUNDLE, "LauncherFrame.checkForLauncherUpdate"),
+                    "checkLauncherUpdateButton");
+            check.setAlignmentX(Component.LEFT_ALIGNMENT);
+            check.addActionListener(event -> checkLauncherUpdate(true));
+            utilityButtons.add(check);
+            section.add(check);
+        }
         return section;
+    }
+
+    /** Opts this launcher into its own Experimental builds; turning it off waits for Core to catch up. */
+    private JCheckBox experimentalLauncherUpdatesCheckbox() {
+        JCheckBox experimental = new MapCheckBox(
+                I18n.getTextAt(BUNDLE, "LauncherFrame.experimentalLauncherUpdates"),
+                experimentalLauncherUpdates, guiScale);
+        experimental.setName("experimentalLauncherUpdatesCheckbox");
+        experimental.setOpaque(false);
+        experimental.setAlignmentX(Component.LEFT_ALIGNMENT);
+        experimental.setBorder(BorderFactory.createEmptyBorder());
+        experimental.setMargin(new java.awt.Insets(0, 0, 0, 0));
+        experimental.setToolTipText(
+                I18n.getTextAt(BUNDLE, "LauncherFrame.experimentalLauncherUpdatesDescription"));
+        experimental.getAccessibleContext().setAccessibleDescription(
+                I18n.getTextAt(BUNDLE, "LauncherFrame.experimentalLauncherUpdatesDescription"));
+        experimental.addActionListener(event -> {
+            boolean requested = experimental.isSelected();
+            if (requested && !experimentalLauncherUpdates && !LauncherAlertDialog.showConfirm(this, guiScale,
+                    I18n.getTextAt(BUNDLE, "LauncherFrame.experimentalLauncherConfirmTitle"),
+                    I18n.getTextAt(BUNDLE, "LauncherFrame.experimentalLauncherConfirmMessage"),
+                    I18n.getTextAt(BUNDLE, "LauncherFrame.experimentalLauncherConfirm"))) {
+                experimental.setSelected(false);
+                return;
+            }
+            applyExperimentalLauncherUpdates(requested);
+        });
+        return experimental;
+    }
+
+    private void applyExperimentalLauncherUpdates(boolean requested) {
+        if (requested == experimentalLauncherUpdates) return;
+        experimentalLauncherUpdates = requested;
+        long revision = experimentalLauncherUpdatesSave.request();
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                experimentalLauncherUpdatesSave.saveIfLatest(revision, requested);
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    get();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } catch (java.util.concurrent.ExecutionException failure) {
+                    if (isDisplayable()) {
+                        showError(LocalizedText.of(BUNDLE, "LauncherFrame.launcherUpdateSettingNotSaved"),
+                                failure.getCause());
+                    }
+                }
+            }
+        }.execute();
     }
 
     /** Changes only what is offered; the quick-install catalog is reloaded on next use. */
@@ -3688,9 +3793,10 @@ public final class LauncherFrame extends JFrame {
             checkLauncherRelease(explicit);
             return;
         }
+        boolean experimental = experimentalLauncherUpdates;
         run(I18n.getTextAt(BUNDLE, "LauncherFrame.checkingLauncherRelease"), () -> services.checkLauncherUpdate(
                 LauncherSelfUpdate.consumeReport(launcherUpdateReport(), LauncherSelfUpdate.currentVersion()),
-                launcherUpdater::check), checked -> curtain.whenUncovered(() -> {
+                () -> launcherUpdater.check(experimental)), checked -> curtain.whenUncovered(() -> {
             if (checked.pending()) {
                 setLauncherUpdateStatus(explicit, checked.message());
                 if (explicit) LauncherAlertDialog.showMessage(this, guiScale,
@@ -3757,7 +3863,9 @@ public final class LauncherFrame extends JFrame {
 
     /** Copies that can't update in place link a newer release to its page instead. */
     private void checkLauncherRelease(boolean explicit) {
-        run(I18n.getTextAt(BUNDLE, "LauncherFrame.checkingLauncherRelease"), launcherUpdater::checkRelease,
+        boolean experimental = experimentalLauncherUpdates;
+        run(I18n.getTextAt(BUNDLE, "LauncherFrame.checkingLauncherRelease"),
+                () -> launcherUpdater.checkRelease(experimental),
                 release -> curtain.whenUncovered(() -> {
             if (release == null) {
                 setLauncherUpdateStatus(explicit, I18n.getTextAt(BUNDLE, "LauncherFrame.launcherUpToDate"));

@@ -126,6 +126,58 @@ class NativeLauncherUpdateTest {
     }
 
     @Test
+    void experimentalDiscoveryTakesTheHighestPublishedReleaseOfEitherChannel() throws Exception {
+        String list = """
+                [{"tag_name":"v0.2.0","draft":true,"prerelease":true,"assets":[]},
+                 {"tag_name":"nightly","draft":false,"prerelease":true,"assets":[]},
+                 {"tag_name":"v0.1.3","draft":false,"prerelease":true,"assets":[]},
+                 {"tag_name":"v0.1.2","draft":false,"prerelease":false,"assets":[]},
+                 {"tag_name":"v0.1.9","draft":false,"assets":[]},
+                 {"tag_name":"v0.1.1","draft":false,"prerelease":true,"assets":[]}]
+                """;
+        LauncherSelfUpdate updater = new LauncherSelfUpdate();
+        byte[] bytes = list.getBytes(StandardCharsets.UTF_8);
+        assertEquals(new LauncherSelfUpdate.Release("0.1.3",
+                        URI.create("https://github.com/MegaMek/mm-launcher/releases/tag/v0.1.3")),
+                updater.parseRelease(bytes, "0.1.0", true), "drafts and unflagged releases are skipped");
+        assertNull(updater.parseRelease(bytes, "0.1.3", true));
+        String stable = list.replace("\"v0.1.3\",\"draft\":false,\"prerelease\":true",
+                "\"v0.1.3\",\"draft\":false,\"prerelease\":false");
+        assertEquals("0.1.3", updater.parseRelease(stable.getBytes(StandardCharsets.UTF_8), "0.1.0", true)
+                .version(), "a newer Core release reaches Experimental players too");
+        assertThrows(IOException.class, () -> updater.parseRelease(bytes, "0.1.0", false),
+                "Core never reads the release list");
+        assertThrows(IOException.class, () -> updater.parseRelease(
+                "{\"tag_name\":\"v0.1.1\",\"draft\":false,\"prerelease\":false}"
+                        .getBytes(StandardCharsets.UTF_8), "0.1.0", true));
+        assertThrows(IOException.class, () -> updater.parseRelease(
+                "[{\"tag_name\":\"v0.1.1\",\"draft\":true,\"prerelease\":true}]"
+                        .getBytes(StandardCharsets.UTF_8), "0.1.0", true));
+    }
+
+    @Test
+    void experimentalInstallerComesFromThePrereleaseItWasPublishedWith() throws Exception {
+        String sha = "a".repeat(64);
+        String list = """
+                [{"tag_name":"v0.1.2","draft":false,"prerelease":true,"assets":[{
+                   "name":"MegaMek-Launcher-0.1.2-windows-x64.msi","size":10,"digest":"sha256:%1$s",
+                   "browser_download_url":"https://github.com/MegaMek/mm-launcher/releases/download/v0.1.2/MegaMek-Launcher-0.1.2-windows-x64.msi"}]},
+                 {"tag_name":"v0.1.1","draft":false,"prerelease":false,"assets":[{
+                   "name":"MegaMek-Launcher-0.1.1-windows-x64.msi","size":10,"digest":"sha256:%1$s",
+                   "browser_download_url":"https://github.com/MegaMek/mm-launcher/releases/download/v0.1.1/MegaMek-Launcher-0.1.1-windows-x64.msi"}]}]
+                """.formatted(sha);
+        LauncherSelfUpdate updater = new LauncherSelfUpdate();
+        LauncherSelfUpdate.Candidate candidate = updater.parseCandidate(
+                list.getBytes(StandardCharsets.UTF_8), "0.1.0", "windows-x64.msi", true);
+        assertEquals(new LauncherSelfUpdate.Candidate("v0.1.2", "0.1.2",
+                "MegaMek-Launcher-0.1.2-windows-x64.msi",
+                URI.create("https://github.com/MegaMek/mm-launcher/releases/download/v0.1.2/"
+                        + "MegaMek-Launcher-0.1.2-windows-x64.msi"), 10, sha), candidate);
+        assertNull(updater.parseCandidate(list.getBytes(StandardCharsets.UTF_8), "0.1.2",
+                "windows-x64.msi", true));
+    }
+
+    @Test
     void developmentBuildsNeverCheckForNotifyOnlyReleases() {
         assertFalse(LauncherSelfUpdate.notifyOnly());
         LauncherSelfUpdate updater = new LauncherSelfUpdate((uri, accept) -> {

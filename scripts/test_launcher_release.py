@@ -19,13 +19,15 @@ import launcher_release as release
 
 VERSION = "0.14.5"
 COMMIT = "a" * 40
+BRANCH = "releases/0.14"
 ENVIRONMENT = {
     "GITHUB_REPOSITORY": release.REPOSITORY,
-    "GITHUB_REF": "refs/heads/main",
+    "GITHUB_REF": f"refs/heads/{BRANCH}",
     "GITHUB_SHA": COMMIT,
     "GITHUB_RUN_ID": "123",
     "GITHUB_RUN_ATTEMPT": "1",
 }
+GENERATED_NOTES = "## What's Changed\n* Example change\n"
 
 
 class FakeGitHub:
@@ -34,6 +36,7 @@ class FakeGitHub:
         self.calls = []
         self.reference = None
         self.candidate_reference = None
+        self.branches = {}
         self.release = None
         self.inventory = []
         self.existing_tag = None
@@ -48,12 +51,18 @@ class FakeGitHub:
         self.calls.append((method, endpoint, copy.deepcopy(data)))
         if method == "GET" and "/git/ref/tags/" in endpoint:
             return copy.deepcopy(self.reference or self.existing_tag)
+        if method == "GET" and "/git/ref/heads/releases/" in endpoint:
+            return copy.deepcopy(self.branches.get(endpoint.split("/git/ref/heads/", 1)[1]))
         if method == "GET" and "/releases?" in endpoint:
             return copy.deepcopy(self.inventory)
+        if method == "POST" and endpoint.endswith("/releases/generate-notes"):
+            return {"name": data["tag_name"], "body": GENERATED_NOTES}
         if method == "POST" and endpoint.endswith("/git/refs"):
             reference = {"ref": data["ref"], "object": {"type": "commit", "sha": data["sha"], "url": "metadata"}}
             if data["ref"].startswith("refs/heads/release-candidates/"):
                 self.candidate_reference = reference
+            elif data["ref"].startswith("refs/heads/"):
+                self.branches[data["ref"].removeprefix("refs/heads/")] = reference
             else:
                 self.reference = reference
             return copy.deepcopy(reference)
@@ -101,9 +110,10 @@ class FakeGitHub:
 
 
 class FakeBumpGitHub(FakeGitHub):
-    def __init__(self, original):
+    def __init__(self, original, branch=BRANCH):
         super().__init__("0.14.6")
-        self.main = {"ref": "refs/heads/main", "object": {"type": "commit", "sha": COMMIT}}
+        self.branch = branch
+        self.main = {"ref": f"refs/heads/{branch}", "object": {"type": "commit", "sha": COMMIT}}
         self.tree = {
             "sha": "b" * 40, "truncated": False,
             "tree": [
@@ -121,46 +131,72 @@ class FakeBumpGitHub(FakeGitHub):
         self.candidate_commit = None
         self.unknown_push = False
         self.mutate_blob = None
+        self.blobs = {release.blob_sha(original): original}
+        self.bump_tree = None
+        self.bump_commit = None
 
     def request(self, method, endpoint, data=None, file=None, missing_ok=False):
         if (method, endpoint) not in (
-                ("GET", f"{release.API}/git/ref/heads/main"),
+                ("GET", f"{release.API}/git/ref/heads/{self.branch}"),
                 ("GET", f"{release.API}/git/commits/{COMMIT}"),
                 ("GET", f"{release.API}/git/commits/" + "d" * 40),
-                ("GET", f"{release.API}/git/blobs/{release.blob_sha(self.original)}"),
+                ("GET", f"{release.API}/git/commits/" + "8" * 40),
                 ("GET", f"{release.API}/git/trees/" + "b" * 40),
                 ("GET", f"{release.API}/git/trees/" + "c" * 40),
+                ("GET", f"{release.API}/git/trees/" + "9" * 40),
                 ("POST", f"{release.API}/git/trees"),
                 ("POST", f"{release.API}/git/commits"),
-                ("PATCH", f"{release.API}/git/refs/heads/main")):
+                ("PATCH", f"{release.API}/git/refs/heads/{self.branch}")) and not (
+                method == "GET" and endpoint.removeprefix(f"{release.API}/git/blobs/") in self.blobs) and not (
+                method == "GET" and endpoint.startswith(f"{release.API}/git/commits/")):
             return super().request(method, endpoint, data, file, missing_ok)
         self.calls.append((method, endpoint, copy.deepcopy(data)))
-        if method == "GET" and endpoint.endswith("/git/ref/heads/main"):
+        if method == "GET" and endpoint.endswith(f"/git/ref/heads/{self.branch}"):
             return copy.deepcopy(self.main)
         if method == "GET" and "/git/commits/" in endpoint:
             if endpoint.endswith("d" * 40):
                 return copy.deepcopy(self.candidate_commit)
+            if endpoint.endswith("8" * 40):
+                return copy.deepcopy(self.bump_commit)
+            if not endpoint.endswith(COMMIT):
+                return {"sha": endpoint.rsplit("/", 1)[1], "tree": {"sha": "b" * 40},
+                        "parents": [{"sha": COMMIT}]}
             return {"sha": COMMIT, "tree": {"sha": "b" * 40}}
         if method == "GET" and "/git/blobs/" in endpoint:
-            blob = {"sha": release.blob_sha(self.original), "encoding": "base64",
-                    "content": base64.encodebytes(self.original.encode("utf-8")).decode("ascii")}
+            content = self.blobs[endpoint.rsplit("/", 1)[1]]
+            blob = {"sha": release.blob_sha(content), "encoding": "base64",
+                    "content": base64.encodebytes(content.encode("utf-8")).decode("ascii")}
             if self.mutate_blob:
                 self.mutate_blob(blob)
             return blob
         if method == "GET" and "/git/trees/" in endpoint:
+            if endpoint.endswith("9" * 40):
+                return copy.deepcopy(self.bump_tree)
             return copy.deepcopy(self.changed_tree if endpoint.endswith("c" * 40) else self.tree)
         if method == "POST" and endpoint.endswith("/git/trees"):
+            content = data["tree"][0]["content"]
+            self.blobs[release.blob_sha(content)] = content
+            if data["base_tree"] == "c" * 40:
+                result = copy.deepcopy(self.changed_tree)
+                result["sha"] = "9" * 40
+                result["tree"][0]["sha"] = release.blob_sha(content)
+                self.bump_tree = result
+                return {"sha": result["sha"]}
             result = copy.deepcopy(self.tree)
             result["sha"] = "c" * 40
-            result["tree"][0]["sha"] = release.blob_sha(data["tree"][0]["content"])
+            result["tree"][0]["sha"] = release.blob_sha(content)
             if self.mutate_tree:
                 self.mutate_tree(result)
             self.changed_tree = result
             return {"sha": result["sha"]}
         if method == "POST" and endpoint.endswith("/git/commits"):
-            result = {"sha": "d" * 40, "tree": {"sha": data["tree"]},
+            bump = data["parents"] == ["d" * 40]
+            result = {"sha": ("8" if bump else "d") * 40, "tree": {"sha": data["tree"]},
                       "message": data["message"],
                       "parents": [{"sha": parent, "url": "metadata"} for parent in data["parents"]]}
+            if bump:
+                self.bump_commit = result
+                return copy.deepcopy(result)
             if self.mutate_commit:
                 self.mutate_commit(result)
             self.candidate_commit = result
@@ -179,7 +215,7 @@ class FakeBumpGitHub(FakeGitHub):
 class FakeCiGitHub(FakeBumpGitHub):
     def __init__(self, original):
         super().__init__(original)
-        self.ci_run = {"id": 123, "event": "workflow_dispatch", "head_branch": "main",
+        self.ci_run = {"id": 123, "event": "workflow_dispatch", "head_branch": BRANCH,
                        "head_sha": COMMIT, "path": ".github/workflows/launcher-release.yml",
                        "repository": {"full_name": release.REPOSITORY},
                        "status": "in_progress", "conclusion": None}
@@ -209,7 +245,7 @@ class FakeCiGitHub(FakeBumpGitHub):
         self.artifacts = [{
             "id": 987, "name": "launcher-release-provenance-123-1", "expired": False,
             "size_in_bytes": len(content), "digest": "sha256:" + hashlib.sha256(content).hexdigest(),
-            "workflow_run": {"id": 123, "head_sha": COMMIT, "head_branch": "main"},
+            "workflow_run": {"id": 123, "head_sha": COMMIT, "head_branch": BRANCH},
         }]
 
     def download(self, endpoint):
@@ -314,7 +350,7 @@ class LauncherReleaseTest(unittest.TestCase):
             checkout.assert_not_called()
 
     def test_ordinary_pushes_and_unpublished_candidates_never_skip_installers(self):
-        for state in ("ordinary", "duplicate-marker", "missing", "draft", "prerelease", "other-tag-sha"):
+        for state in ("ordinary", "duplicate-marker", "missing", "draft", "other-tag-sha"):
             github, environment = self.ci_fixture()
             if state == "ordinary":
                 github.candidate_commit["message"] = "Regular code change by the release bot"
@@ -322,7 +358,7 @@ class LauncherReleaseTest(unittest.TestCase):
                 github.candidate_commit["message"] += "\nLauncher-Release-Run: 456"
             elif state == "missing":
                 github.release = None
-            elif state in ("draft", "prerelease"):
+            elif state == "draft":
                 github.release[state] = True
             else:
                 github.reference["object"]["sha"] = "e" * 40
@@ -530,7 +566,7 @@ class LauncherReleaseTest(unittest.TestCase):
                 patch("launcher_release.Path.cwd", return_value=self.root), \
                 patch("launcher_release.GitHub", return_value=github), \
                 patch("launcher_release.verify_checkout"), \
-                patch("launcher_release.sys.argv", ["launcher_release.py", "record",
+                patch("launcher_release.sys.argv", ["launcher_release.py", "record", "--release", "core",
                     "--version", github.version, "--commit", environment["GITHUB_SHA"],
                     "--assets", str(self.root / ("assets-" + github.version)),
                     "--provenance", str(destination)]):
@@ -708,8 +744,8 @@ class LauncherReleaseTest(unittest.TestCase):
                 github.fail_push = failure == "permission"
                 github.concurrent_push = failure == "concurrent"
                 with self.assertRaisesRegex(release.ReleaseError, "synchronization pending"):
-                    release.finalize_main(github, version, commit, base, assets)
-                self.assertEqual(1, sum(method == "PATCH" and endpoint.endswith("/git/refs/heads/main")
+                    release.finalize_release(github, version, commit, base, assets)
+                self.assertEqual(1, sum(method == "PATCH" and endpoint.endswith("/git/refs/heads/releases/0.14")
                                         for method, endpoint, _ in github.calls))
                 self.assertFalse(any(method == "DELETE" for method, _, _ in github.calls))
                 expected = "e" * 40 if failure == "concurrent" else COMMIT
@@ -724,12 +760,12 @@ class LauncherReleaseTest(unittest.TestCase):
                 patch("launcher_release.Path.cwd", return_value=self.root), \
                 patch("launcher_release.verify_checkout") as checkout, \
                 patch.dict(release.os.environ, {**ENVIRONMENT, "GITHUB_OUTPUT": str(outputs)}, clear=True), \
-                patch("launcher_release.sys.argv", ["launcher_release.py", "candidate"]):
+                patch("launcher_release.sys.argv", ["launcher_release.py", "candidate", "--release", "core"]):
             release.main()
         checkout.assert_called_once_with(self.root, COMMIT)
         self.assertEqual("version=0.14.6\ncommit=" + "d" * 40 + "\nbase=" + COMMIT + "\n", outputs.read_text())
         output.assert_called_once_with(
-            "Prepared launcher 0.14.6 at " + "d" * 40 + "; main remains at " + COMMIT)
+            "Prepared core launcher 0.14.6 at " + "d" * 40 + f"; {BRANCH} remains at " + COMMIT)
 
     def test_candidate_run_identity_is_required_before_any_write(self):
         for run in (None, "0", "../main", "123\n"):
@@ -746,18 +782,177 @@ class LauncherReleaseTest(unittest.TestCase):
         self.assertEqual(base, github.main["object"]["sha"], "a failed build cannot consume the version")
         release.publish(github, version, commit, assets)
         self.assertEqual(base, github.main["object"]["sha"], "publication and synchronization are separate")
-        release.finalize_main(github, version, commit, base, assets)
+        release.finalize_release(github, version, commit, base, assets)
         self.assertEqual(commit, github.main["object"]["sha"])
         publication = next(i for i, call in enumerate(github.calls)
                            if call[0:2] == ("PATCH", f"{release.API}/releases/37"))
         synchronization = next(i for i, call in enumerate(github.calls)
-                               if call[0:2] == ("PATCH", f"{release.API}/git/refs/heads/main"))
+                               if call[0:2] == ("PATCH", f"{release.API}/git/refs/heads/releases/0.14"))
         self.assertLess(publication, synchronization)
         before = len(github.calls)
-        release.finalize_main(github, version, commit, base, assets)
+        release.finalize_release(github, version, commit, base, assets)
         self.assertTrue(all(method == "GET" for method, _, _ in github.calls[before:]))
-        self.assertEqual(1, sum(endpoint.endswith("/git/refs/heads/main") and method == "PATCH"
+        self.assertEqual(1, sum(endpoint.endswith("/git/refs/heads/releases/0.14") and method == "PATCH"
                                 for method, endpoint, _ in github.calls))
+
+    def main_environment(self):
+        return {**ENVIRONMENT, "GITHUB_REF": "refs/heads/main"}
+
+    def test_release_type_must_match_the_dispatched_branch(self):
+        main = self.main_environment()
+        self.assertEqual("main", release.release_branch("experimental", main))
+        self.assertEqual("main", release.release_branch("cut-core", main))
+        self.assertEqual(BRANCH, release.release_branch("core", ENVIRONMENT))
+        for kind, reference in (("core", "refs/heads/main"), ("experimental", f"refs/heads/{BRANCH}"),
+                                ("cut-core", f"refs/heads/{BRANCH}"), ("stable", "refs/heads/main"),
+                                ("core", "refs/heads/releases/0.14.1"), ("core", "refs/heads/releases/01.14"),
+                                ("core", "refs/heads/releases/x"), ("experimental", "refs/heads/feature"),
+                                ("core", "refs/tags/releases/0.14")):
+            with self.subTest(kind=kind, reference=reference), self.assertRaises(release.ReleaseError):
+                release.release_branch(kind, {**ENVIRONMENT, "GITHUB_REF": reference})
+
+    def test_release_branch_source_must_hold_its_own_line(self):
+        self.assertEqual(COMMIT, release.validate_source(VERSION, self.root, ENVIRONMENT))
+        self.assertEqual(COMMIT, release.validate_source(VERSION, self.root, self.main_environment()))
+        with self.assertRaisesRegex(release.ReleaseError, r"0\.13\.x"):
+            release.validate_source(VERSION, self.root, {**ENVIRONMENT, "GITHUB_REF": "refs/heads/releases/0.13"})
+
+    def test_channels_share_one_version_counter_per_line(self):
+        def inventory(*releases):
+            github = FakeGitHub()
+            github.inventory = [{"tag_name": tag, "draft": draft, "prerelease": prerelease}
+                                for tag, draft, prerelease in releases]
+            return github
+
+        self.assertEqual("v0.14.5", release.require_unused_version(
+            inventory(("v0.15.3", False, True), ("v0.14.5", False, False), ("v0.14.4", False, False)), "0.14.6"))
+        self.assertEqual("v0.15.3", release.require_unused_version(
+            inventory(("v0.15.2", False, True), ("v0.15.3", False, True), ("v0.15.9", True, True),
+                      ("v0.14.5", False, False)), "0.15.10", True))
+        self.assertEqual("v0.14.5", release.require_unused_version(
+            inventory(("v0.15.3", False, True), ("v0.14.5", False, False)), "0.15.4"))
+        self.assertIsNone(release.require_unused_version(inventory(("v0.14.5", False, False)), "0.15.1", True))
+        self.assertIsNone(release.require_unused_version(inventory(("nightly", False, True)), "0.14.6"))
+        for version, experimental, existing in (
+                ("0.15.4", False, ("v0.15.5", False, True)),
+                ("0.15.4", False, ("v0.15.5", True, False)),
+                ("0.15.4", True, ("v0.16.1", False, True)),
+                ("0.15.4", True, ("v0.15.9", True, True)),
+                ("0.14.6", False, ("v0.15.1", False, False)),
+                ("0.14.6", True, ("v0.15.1", False, False)),
+                ("0.14.6", False, ("nightly", False, False)),
+                ("0.14.6", False, ("v0.14.6", False, True))):
+            with self.subTest(version=version, experimental=experimental, existing=existing), \
+                    self.assertRaises(release.ReleaseError):
+                release.require_unused_version(inventory(existing), version, experimental)
+
+    @patch("builtins.print")
+    def test_experimental_release_is_a_prerelease_that_advances_only_main(self, output):
+        main = self.main_environment()
+        github = FakeBumpGitHub((self.root / "build.gradle.kts").read_text(), "main")
+        github.inventory = [{"tag_name": "v0.14.5", "draft": False, "prerelease": True},
+                            {"tag_name": "v0.14.4", "draft": False, "prerelease": False}]
+        version, commit, base = release.prepare_candidate(github, self.root, main, "experimental")
+        self.assertIn(("GET", f"{release.API}/git/ref/heads/releases/0.14", None), github.calls)
+        assets = self.make_assets(version)
+        release.publish(github, version, commit, assets, kind="experimental")
+        writes = [(method, endpoint, data) for method, endpoint, data in github.calls if method != "GET"]
+        self.assertIn(("POST", f"{release.API}/releases/generate-notes",
+                       {"tag_name": "v0.14.6", "target_commitish": commit, "previous_tag_name": "v0.14.5"}),
+                      writes)
+        staged = next(data for method, endpoint, data in writes
+                      if method == "POST" and endpoint == f"{release.API}/releases")
+        self.assertTrue(staged["prerelease"])
+        self.assertEqual("MegaMek Launcher 0.14.6 Experimental", staged["name"])
+        self.assertTrue(staged["body"].startswith("**Experimental launcher build**"))
+        self.assertEqual(("PATCH", f"{release.API}/releases/37",
+                          {"draft": False, "prerelease": True, "make_latest": "false"}), writes[-1])
+        self.assertTrue(github.release["prerelease"])
+        release.finalize_release(github, version, commit, base, assets, "experimental")
+        self.assertEqual(commit, github.main["object"]["sha"])
+        self.assertEqual({}, github.branches)
+        self.assertFalse(any(endpoint.endswith("/releases/latest") for _, endpoint, _ in github.calls))
+        with self.assertRaisesRegex(release.ReleaseError, "synchronization pending"):
+            release.finalize_release(github, version, commit, base, assets, "core")
+
+    def test_main_cannot_release_until_a_core_cut_has_moved_it_to_the_next_line(self):
+        for kind in ("experimental", "cut-core"):
+            with self.subTest(kind=kind):
+                github = FakeBumpGitHub((self.root / "build.gradle.kts").read_text(), "main")
+                github.branches["releases/0.14"] = {"ref": "refs/heads/releases/0.14",
+                                                    "object": {"type": "commit", "sha": "e" * 40}}
+                with self.assertRaisesRegex(release.ReleaseError, "finish the Core cut"):
+                    release.prepare_candidate(github, self.root, self.main_environment(), kind)
+                self.assertTrue(all(method == "GET" for method, _, _ in github.calls))
+
+    @patch("builtins.print")
+    def test_cut_core_publishes_stable_creates_its_branch_and_starts_the_next_line(self, output):
+        github = FakeBumpGitHub((self.root / "build.gradle.kts").read_text(), "main")
+        github.inventory = [{"tag_name": "v0.14.5", "draft": False, "prerelease": True},
+                            {"tag_name": "v0.13.9", "draft": False, "prerelease": False}]
+        version, commit, base = release.prepare_candidate(github, self.root, self.main_environment(), "cut-core")
+        assets = self.make_assets(version)
+        release.publish(github, version, commit, assets, kind="cut-core")
+        self.assertFalse(github.release["prerelease"])
+        self.assertIn(("POST", f"{release.API}/releases/generate-notes",
+                       {"tag_name": "v0.14.6", "target_commitish": commit, "previous_tag_name": "v0.13.9"}),
+                      github.calls)
+        release.finalize_release(github, version, commit, base, assets, "cut-core")
+        self.assertEqual(commit, github.branches["releases/0.14"]["object"]["sha"])
+        self.assertEqual("8" * 40, github.main["object"]["sha"])
+        self.assertEqual([{"sha": commit, "url": "metadata"}], github.bump_commit["parents"])
+        self.assertEqual('version = "0.15.0"\n', github.blobs[github.bump_tree["tree"][0]["sha"]])
+        self.assertEqual(github.tree["tree"][1], github.bump_tree["tree"][1])
+        self.assertIn(("PATCH", f"{release.API}/git/refs/heads/main", {"sha": "8" * 40, "force": False}),
+                      github.calls)
+        output.assert_called_with(f"Published launcher 0.14.6; created releases/0.14 at {commit} "
+                                  "and moved main to launcher 0.15.0")
+        before = len(github.calls)
+        release.finalize_release(github, version, commit, base, assets, "cut-core")
+        self.assertTrue(all(method == "GET" for method, _, _ in github.calls[before:]))
+        output.assert_called_with(f"Published launcher 0.14.6; created releases/0.14 at {commit} "
+                                  "and confirmed main at launcher 0.15.0")
+
+    @patch("builtins.print")
+    def test_cut_core_never_overwrites_a_main_that_moved_since_dispatch(self, output):
+        github = FakeBumpGitHub((self.root / "build.gradle.kts").read_text(), "main")
+        version, commit, base = release.prepare_candidate(github, self.root, self.main_environment(), "cut-core")
+        assets = self.make_assets(version)
+        release.publish(github, version, commit, assets, kind="cut-core")
+        github.main["object"]["sha"] = "e" * 40
+        with self.assertRaisesRegex(release.ReleaseError, "synchronization pending"):
+            release.finalize_release(github, version, commit, base, assets, "cut-core")
+        self.assertEqual("e" * 40, github.main["object"]["sha"])
+        self.assertFalse(any(method == "PATCH" and "/git/refs/" in endpoint
+                             for method, endpoint, _ in github.calls))
+        self.assertEqual(commit, github.branches["releases/0.14"]["object"]["sha"])
+
+    def test_cut_and_experimental_pushes_reuse_builds_from_their_main_run(self):
+        for kind in ("cut-core", "experimental"):
+            with self.subTest(kind=kind):
+                github, environment = self.ci_fixture()
+                github.ci_run["head_branch"] = "main"
+                github.artifacts[0]["workflow_run"]["head_branch"] = "main"
+                if kind == "experimental":
+                    github.release["prerelease"] = True
+                    environment["GITHUB_REF"] = "refs/heads/main"
+                self.assertTrue(self.ci_plan(github, environment)[0])
+        github, environment = self.ci_fixture()
+        github.ci_run["head_branch"] = "releases/0.13"
+        with self.assertRaisesRegex(release.ReleaseError, "official release workflow"):
+            self.ci_plan(github, environment)
+
+    def test_release_commands_require_a_release_type_and_plans_reject_one(self):
+        for arguments in (["prepare"], ["candidate"], ["publish", "--version", VERSION],
+                          ["record", "--version", VERSION], ["finalize", "--version", VERSION],
+                          ["ci-plan", "--release", "core"], ["signing-plan", "--release", "core"]):
+            with self.subTest(arguments=arguments), \
+                    patch("launcher_release.GitHub", return_value=FakeGitHub()), \
+                    patch("launcher_release.Path.cwd", return_value=self.root), \
+                    patch.dict(release.os.environ, ENVIRONMENT, clear=True), \
+                    patch("launcher_release.sys.argv", ["launcher_release.py", *arguments]), \
+                    self.assertRaisesRegex(release.ReleaseError, "release type|--release"):
+                release.main()
 
     def test_failed_upload_or_unpublished_draft_never_advances_main(self):
         github = FakeBumpGitHub((self.root / "build.gradle.kts").read_text())
@@ -767,7 +962,7 @@ class LauncherReleaseTest(unittest.TestCase):
         with self.assertRaises(release.ReleaseError):
             release.publish(github, version, commit, assets)
         with self.assertRaises(release.ReleaseError):
-            release.finalize_main(github, version, commit, base, assets)
+            release.finalize_release(github, version, commit, base, assets)
         self.assertEqual(base, github.main["object"]["sha"])
         self.assertFalse(any(method == "PATCH" and "/git/refs/" in endpoint
                              for method, endpoint, _ in github.calls))
@@ -793,7 +988,7 @@ class LauncherReleaseTest(unittest.TestCase):
                 else:
                     github.main["object"]["sha"] = "e" * 40
                 with self.assertRaisesRegex(release.ReleaseError, "synchronization pending"):
-                    release.finalize_main(github, version, commit, base, assets)
+                    release.finalize_release(github, version, commit, base, assets)
                 self.assertFalse(any(method == "PATCH" and "/git/refs/" in endpoint
                                      for method, endpoint, _ in github.calls))
 
@@ -825,10 +1020,10 @@ class LauncherReleaseTest(unittest.TestCase):
         release.publish(github, version, commit, assets)
         github.unknown_push = True
         with self.assertRaisesRegex(release.ReleaseError, "synchronization pending"):
-            release.finalize_main(github, version, commit, base, assets)
+            release.finalize_release(github, version, commit, base, assets)
         self.assertEqual(commit, github.main["object"]["sha"])
         before = len(github.calls)
-        release.finalize_main(github, version, commit, base, assets)
+        release.finalize_release(github, version, commit, base, assets)
         self.assertTrue(all(method == "GET" for method, _, _ in github.calls[before:]))
 
     @patch("builtins.print")
@@ -841,7 +1036,7 @@ class LauncherReleaseTest(unittest.TestCase):
         with patch.dict(os.environ, ENVIRONMENT), patch("launcher_release.Path.cwd", return_value=self.root), \
                 patch("launcher_release.GitHub", return_value=github), \
                 patch("launcher_release.verify_checkout") as checkout, \
-                patch("launcher_release.sys.argv", ["launcher_release.py", "finalize",
+                patch("launcher_release.sys.argv", ["launcher_release.py", "finalize", "--release", "core",
                       "--version", version, "--commit", commit, "--base", base,
                       "--assets", str(self.root / ("assets-" + version))]):
             release.main()
@@ -876,7 +1071,7 @@ class LauncherReleaseTest(unittest.TestCase):
                 patch("launcher_release.Path.cwd", return_value=self.root), \
                 patch("launcher_release.subprocess.run") as git, \
                 patch.dict(release.os.environ, ENVIRONMENT, clear=True), \
-                patch("launcher_release.sys.argv", ["launcher_release.py", "publish",
+                patch("launcher_release.sys.argv", ["launcher_release.py", "publish", "--release", "core",
                                                    "--version", version, "--commit", commit,
                                                    "--assets", str(directory)]):
             git.return_value = subprocess.CompletedProcess([], 0, commit + "\n", "")
@@ -1008,8 +1203,15 @@ class LauncherReleaseTest(unittest.TestCase):
         self.assertNotIn("must be updated manually", published["body"])
         self.assertEqual("refs/tags/v" + VERSION, writes[0][2]["ref"])
         self.assertEqual(COMMIT, writes[0][2]["sha"])
-        self.assertTrue(writes[1][2]["draft"], "upload staging is not a draft-review step")
-        self.assertEqual(COMMIT, writes[1][2]["target_commitish"])
+        self.assertEqual(("POST", f"{release.API}/releases/generate-notes",
+                          {"tag_name": "v" + VERSION, "target_commitish": COMMIT}), writes[1])
+        self.assertTrue(writes[2][2]["draft"], "upload staging is not a draft-review step")
+        self.assertEqual(COMMIT, writes[2][2]["target_commitish"])
+        self.assertFalse(writes[2][2]["prerelease"])
+        self.assertFalse(writes[2][2]["generate_release_notes"])
+        self.assertEqual(f"MegaMek Launcher {VERSION}", writes[2][2]["name"])
+        self.assertTrue(published["body"].endswith("\n" + GENERATED_NOTES))
+        self.assertNotIn("Experimental", published["body"])
         self.assertEqual(14, sum("/assets?name=" in endpoint for _, endpoint, _ in writes))
         self.assertEqual(("PATCH", f"{release.API}/releases/37",
                           {"draft": False, "prerelease": False, "make_latest": "true"}), writes[-1])

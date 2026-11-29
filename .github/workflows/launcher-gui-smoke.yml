@@ -6,7 +6,7 @@ run-name: Desktop UI checks - ${{ github.event_name }} (${{ github.head_ref || g
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, "releases/**"]
     paths:
       - ".github/workflows/launcher-gui-smoke.yml"
       - "build.gradle.kts"

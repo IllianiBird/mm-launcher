@@ -21,6 +21,8 @@ REPOSITORY = "MegaMek/mm-launcher"
 API = f"repos/{REPOSITORY}"
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 VERSION_DECLARATION = re.compile(r'^version[ \t]*=[ \t]*"([^"\r\n]+)"[ \t]*\r?$', re.MULTILINE)
+RELEASE_BRANCH = re.compile(r"releases/((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))")
+RELEASE_KINDS = ("experimental", "core", "cut-core")
 INSTALLER_LIMIT = 300 * 1024 * 1024
 PAGE_SIZE = 100
 MAX_PAGES = 10
@@ -191,17 +193,43 @@ def require_sha(value):
     return value
 
 
+def version_line(version):
+    major, minor, _ = numeric_version(version)
+    return f"{major}.{minor}"
+
+
+def dispatched_branch(environment):
+    reference = environment.get("GITHUB_REF")
+    branch = reference[len("refs/heads/"):] if isinstance(reference, str) and reference.startswith("refs/heads/") else None
+    if branch == "main" or branch is not None and RELEASE_BRANCH.fullmatch(branch):
+        return branch
+    raise ReleaseError("Publication must be dispatched from main or a releases/<major.minor> Core branch")
+
+
+def release_branch(kind, environment):
+    if kind not in RELEASE_KINDS:
+        raise ReleaseError("Release type must be experimental, core or cut-core")
+    branch = dispatched_branch(environment)
+    if kind == "core" and branch == "main":
+        raise ReleaseError("Core releases are built from the newest releases/<major.minor> branch; run the "
+                           "workflow from that branch, or choose cut-core to start a new Core line from main")
+    if kind != "core" and branch != "main":
+        raise ReleaseError(f"{kind} releases are dispatched from main, not {branch}")
+    return branch
+
+
 def validate_source(version, root, environment, expected_commit=None):
     numeric_version(version)
     if environment.get("GITHUB_REPOSITORY") != REPOSITORY:
         raise ReleaseError(f"Publication is restricted to {REPOSITORY}")
-    if environment.get("GITHUB_REF") != "refs/heads/main":
-        raise ReleaseError("Publication must be dispatched from main")
+    branch = dispatched_branch(environment)
     dispatched = require_sha(environment.get("GITHUB_SHA"))
     commit = dispatched if expected_commit is None else require_sha(expected_commit)
     _, declaration = source_version(root)
     if declaration.group(1) != version:
         raise ReleaseError("Requested version must exactly match build.gradle.kts")
+    if branch != "main" and branch != f"releases/{version_line(version)}":
+        raise ReleaseError(f"{branch} must hold a {branch.removeprefix('releases/')}.x launcher version")
     return commit
 
 
@@ -216,6 +244,13 @@ def verify_checkout(root, commit):
 def next_patch_version(value):
     major, minor, patch = numeric_version(value)
     candidate = f"{major}.{minor}.{patch + 1}"
+    numeric_version(candidate)
+    return candidate
+
+
+def next_line_version(value):
+    major, minor, _ = numeric_version(value)
+    candidate = f"{major}.{minor + 1}.0"
     numeric_version(candidate)
     return candidate
 
@@ -253,11 +288,13 @@ class GitHub:
         return result.stdout
 
 
-def require_unused_version(github, version):
+def require_unused_version(github, version, experimental=False):
+    """Checks the candidate against every release and returns the previous same-channel tag, if any."""
     candidate = numeric_version(version)
     for tag in (version, "v" + version):
         if github.request("GET", f"{API}/git/ref/tags/{tag}", missing_ok=True) is not None:
             raise ReleaseError(f"Tag {tag} already exists; never replace or reuse a release tag")
+    previous = None
     for page in range(1, MAX_PAGES + 1):
         releases = github.request("GET", f"{API}/releases?per_page={PAGE_SIZE}&page={page}")
         if not isinstance(releases, list) or len(releases) > PAGE_SIZE:
@@ -268,31 +305,54 @@ def require_unused_version(github, version):
             tag = release.get("tag_name")
             if tag in (version, "v" + version):
                 raise ReleaseError(f"Release {tag} already exists, including drafts; inspect it manually")
-            if release.get("draft") is False and release.get("prerelease") is False:
-                if not isinstance(tag, str) or numeric_version(tag.removeprefix("v")) >= candidate:
-                    raise ReleaseError("Candidate must be newer than every published stable launcher release")
-            elif not isinstance(release.get("draft"), bool) or not isinstance(release.get("prerelease"), bool):
+            draft, prerelease = release.get("draft"), release.get("prerelease")
+            if not isinstance(draft, bool) or not isinstance(prerelease, bool):
                 raise ReleaseError("Release inventory is missing draft/prerelease state")
+            stable = not draft and not prerelease
+            try:
+                existing = numeric_version(tag.removeprefix("v")) if isinstance(tag, str) else None
+            except ReleaseError:
+                existing = None
+            if existing is None:
+                if stable:
+                    raise ReleaseError("Candidate must be newer than every published stable launcher release")
+                continue
+            if existing >= candidate:
+                if stable:
+                    raise ReleaseError("Candidate must be newer than every published stable launcher release")
+                if experimental:
+                    raise ReleaseError("Experimental candidate must be newer than every launcher release")
+                if existing[:2] == candidate[:2]:
+                    raise ReleaseError("Candidate must be newer than every release on its line, "
+                                       "including drafts and prereleases")
+            elif not draft and prerelease is experimental and (previous is None or existing > previous[0]):
+                previous = (existing, tag)
         if len(releases) < PAGE_SIZE:
-            return
+            return None if previous is None else previous[1]
     raise ReleaseError("Release inventory pagination bound reached; refusing partial discovery")
 
 
-def verify_main(reference, commit):
+def verify_branch(reference, branch, commit):
     target = reference.get("object") if isinstance(reference, dict) else None
-    if (not isinstance(reference, dict) or reference.get("ref") != "refs/heads/main"
+    if (not isinstance(reference, dict) or reference.get("ref") != f"refs/heads/{branch}"
             or not isinstance(target, dict) or target.get("type") != "commit"
             or target.get("sha") != commit):
-        raise ReleaseError("main changed since dispatch; inspect it and start a new release run")
+        raise ReleaseError(f"{branch} changed since dispatch; inspect it and start a new release run")
 
 
-def prepare_patch(github, root, environment):
+def prepare_patch(github, root, environment, kind="core"):
+    branch = release_branch(kind, environment)
     content, declaration = source_version(root)
     current = declaration.group(1)
     commit = validate_source(current, root, environment)
     candidate = next_patch_version(current)
-    require_unused_version(github, candidate)
-    verify_main(github.request("GET", f"{API}/git/ref/heads/main"), commit)
+    if branch == "main":
+        line = version_line(current)
+        if github.request("GET", f"{API}/git/ref/heads/releases/{line}", missing_ok=True) is not None:
+            raise ReleaseError(f"releases/{line} already exists, so main must move to the next line first; "
+                               "finish the Core cut's finalization before releasing from main")
+    require_unused_version(github, candidate, kind == "experimental")
+    verify_branch(github.request("GET", f"{API}/git/ref/heads/{branch}"), branch, commit)
     updated = content[:declaration.start(1)] + candidate + content[declaration.end(1):]
     return candidate, commit, content, updated
 
@@ -318,13 +378,9 @@ def blob_sha(content):
     return hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
 
 
-def prepare_candidate(github, root, environment):
-    run = environment.get("GITHUB_RUN_ID")
-    if not isinstance(run, str) or not re.fullmatch("[1-9][0-9]{0,19}", run):
-        raise ReleaseError("Candidate preparation requires the exact positive workflow run ID")
-    version, base, original, updated = prepare_patch(github, root, environment)
-    source = github.request("GET", f"{API}/git/commits/{base}")
-    if not isinstance(source, dict) or source.get("sha") != base or not isinstance(source.get("tree"), dict):
+def version_commit(github, parent, original, updated, message):
+    source = github.request("GET", f"{API}/git/commits/{parent}")
+    if not isinstance(source, dict) or source.get("sha") != parent or not isinstance(source.get("tree"), dict):
         raise ReleaseError("Dispatched source commit identity changed")
     base_tree = require_sha(source["tree"].get("sha"))
     tree = github.request("GET", f"{API}/git/trees/{base_tree}")
@@ -344,20 +400,29 @@ def prepare_candidate(github, root, environment):
     if tree_entries(verified) != expected or verified["sha"] != changed_sha or changed_sha == base_tree:
         raise ReleaseError("Version bump must change only the version file in the source tree")
     commit = github.request("POST", f"{API}/git/commits", {
-        "message": (f"Prepare launcher release candidate {version}\n\n"
-                    f"Launcher-Release-Run: {run}\n"
-                    "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"),
-        "tree": changed_sha, "parents": [base],
+        "message": message, "tree": changed_sha, "parents": [parent],
     })
     if (not isinstance(commit, dict) or not isinstance(commit.get("tree"), dict)
             or commit["tree"].get("sha") != changed_sha
             or not isinstance(commit.get("parents"), list)
             or len(commit["parents"]) != 1 or not isinstance(commit["parents"][0], dict)
-            or commit["parents"][0].get("sha") != base):
+            or commit["parents"][0].get("sha") != parent):
         raise ReleaseError("Version bump commit must have the exact source tree and dispatched parent")
     bumped = require_sha(commit.get("sha"))
-    if bumped == base:
+    if bumped == parent:
         raise ReleaseError("Version bump did not create a new commit")
+    return bumped
+
+
+def prepare_candidate(github, root, environment, kind="core"):
+    run = environment.get("GITHUB_RUN_ID")
+    if not isinstance(run, str) or not re.fullmatch("[1-9][0-9]{0,19}", run):
+        raise ReleaseError("Candidate preparation requires the exact positive workflow run ID")
+    version, base, original, updated = prepare_patch(github, root, environment, kind)
+    bumped = version_commit(github, base, original, updated,
+                            f"Prepare launcher release candidate {version}\n\n"
+                            f"Launcher-Release-Run: {run}\n"
+                            "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>")
     candidate_ref = f"refs/heads/release-candidates/{version}/{run}"
     reference = github.request("POST", f"{API}/git/refs", {"ref": candidate_ref, "sha": bumped})
     if (not isinstance(reference, dict) or reference.get("ref") != candidate_ref
@@ -367,7 +432,8 @@ def prepare_candidate(github, root, environment):
     return version, bumped, base
 
 
-def verify_candidate(github, version, commit, base):
+def verify_candidate(github, version, commit, base, step=next_patch_version):
+    """Checks that commit changes only base's version literal, by the given step, and returns the new file."""
     numeric_version(version)
     require_sha(commit)
     require_sha(base)
@@ -377,7 +443,7 @@ def verify_candidate(github, version, commit, base):
             or not isinstance(candidate.get("parents"), list) or len(candidate["parents"]) != 1
             or not isinstance(candidate["parents"][0], dict) or candidate["parents"][0].get("sha") != base
             or not isinstance(original, dict) or original.get("sha") != base):
-        raise ReleaseError("Candidate must have exactly the captured main commit as its parent")
+        raise ReleaseError("Candidate must have exactly the captured base commit as its parent")
     trees = []
     for item in (original, candidate):
         if not isinstance(item.get("tree"), dict):
@@ -402,39 +468,92 @@ def verify_candidate(github, version, commit, base):
     if blob_sha(content) != entry[2] or len(declarations) != 1:
         raise ReleaseError("Candidate base version blob does not match its Git tree")
     declaration = declarations[0]
-    if next_patch_version(declaration.group(1)) != version:
-        raise ReleaseError("Candidate must increment exactly one patch from its base")
+    if step(declaration.group(1)) != version:
+        raise ReleaseError("Candidate must increment exactly one patch from its base"
+                           if step is next_patch_version else
+                           "Version commit does not move to the expected launcher version")
     updated = content[:declaration.start(1)] + version + content[declaration.end(1):]
     expected = {**trees[0], "build.gradle.kts": ("100644", "blob", blob_sha(updated))}
     if trees[1] != expected:
         raise ReleaseError("Candidate must change only the exact version literal")
+    return updated
 
 
-def finalize_main(github, version, commit, base, assets):
+def fast_forward(github, branch, base, commit):
+    reference = github.request("GET", f"{API}/git/ref/heads/{branch}")
+    if (isinstance(reference, dict) and isinstance(reference.get("object"), dict)
+            and reference["object"].get("sha") == commit):
+        verify_branch(reference, branch, commit)
+        return False
+    verify_branch(reference, branch, base)
+    reference = github.request("PATCH", f"{API}/git/refs/heads/{branch}",
+                               {"sha": commit, "force": False})
+    verify_branch(reference, branch, commit)
+    return True
+
+
+def create_release_branch(github, line, commit):
+    branch = f"releases/{line}"
+    reference = github.request("GET", f"{API}/git/ref/heads/{branch}", missing_ok=True)
+    if reference is None:
+        reference = github.request("POST", f"{API}/git/refs", {"ref": f"refs/heads/{branch}", "sha": commit})
+    verify_branch(reference, branch, commit)
+
+
+def start_next_line(github, version, commit, base, content):
+    following = next_line_version(version)
+    reference = github.request("GET", f"{API}/git/ref/heads/main")
+    head = reference.get("object") if isinstance(reference, dict) else None
+    head = head.get("sha") if isinstance(head, dict) else None
+    if head != base:
+        try:
+            verify_candidate(github, following, require_sha(head), commit, next_line_version)
+        except ReleaseError as error:
+            raise ReleaseError("main is neither the captured base nor this cut's next-line commit") from error
+        verify_branch(reference, "main", head)
+        return following, False
+    declarations = list(VERSION_DECLARATION.finditer(content))
+    if len(declarations) != 1:
+        raise ReleaseError("Expected exactly one version declaration in build.gradle.kts")
+    declaration = declarations[0]
+    updated = content[:declaration.start(1)] + following + content[declaration.end(1):]
+    bumped = version_commit(github, commit, content, updated,
+                            f"Start launcher {version_line(following)} development after cutting Core "
+                            f"{version_line(version)}\n\n"
+                            "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>")
+    reference = github.request("PATCH", f"{API}/git/refs/heads/main", {"sha": bumped, "force": False})
+    verify_branch(reference, "main", bumped)
+    return following, True
+
+
+def finalize_release(github, version, commit, base, assets, kind="core"):
+    experimental = kind == "experimental"
+    line = version_line(version)
     try:
-        verify_candidate(github, version, commit, base)
+        content = verify_candidate(github, version, commit, base)
         published = github.request("GET", f"{API}/releases/tags/v{version}")
-        identifier = verify_release(published, assets, version, False)
+        identifier = verify_release(published, assets, version, False, prerelease=experimental)
         identities = {item["name"]: item["id"] for item in published["assets"]}
         verify_tag(github.request("GET", f"{API}/git/ref/tags/v{version}"), version, commit)
-        if verify_release(github.request("GET", f"{API}/releases/latest"),
-                          assets, version, False, identities) != identifier:
+        if not experimental and verify_release(github.request("GET", f"{API}/releases/latest"),
+                                               assets, version, False, identities) != identifier:
             raise ReleaseError("Candidate is not the confirmed latest stable release")
-        reference = github.request("GET", f"{API}/git/ref/heads/main")
-        if (isinstance(reference, dict) and isinstance(reference.get("object"), dict)
-                and reference["object"].get("sha") == commit):
-            verify_main(reference, commit)
-            print(f"Published launcher {version}; main is already synchronized at {commit}")
-            return
-        verify_main(reference, base)
-        reference = github.request("PATCH", f"{API}/git/refs/heads/main",
-                                   {"sha": commit, "force": False})
-        verify_main(reference, commit)
+        if kind == "cut-core":
+            create_release_branch(github, line, commit)
+            following, moved = start_next_line(github, version, commit, base, content)
+            summary = (f"created releases/{line} at {commit} and "
+                       f"{'moved main to' if moved else 'confirmed main at'} launcher {following}")
+        else:
+            branch = "main" if experimental else f"releases/{line}"
+            if fast_forward(github, branch, base, commit):
+                summary = f"synchronized {branch} to {commit}"
+            else:
+                summary = f"{branch} is already synchronized at {commit}"
     except ReleaseError as error:
         raise ReleaseError(f"Version synchronization pending for {version}: {error}. "
-                           "Inspect the public release and main; resume finalization only, "
-                           "never republish or force-update main") from error
-    print(f"Published launcher {version}; synchronized main to {commit}")
+                           "Inspect the public release and its branches; resume finalization only, "
+                           "never republish or force-update a branch") from error
+    print(f"Published launcher {version}; {summary}")
 
 
 @dataclass(frozen=True)
@@ -505,10 +624,10 @@ def verify_asset(metadata, asset, version, draft_release_url=None):
     return metadata["id"]
 
 
-def verify_release(release, assets, version, draft, identities=None):
+def verify_release(release, assets, version, draft, identities=None, prerelease=False):
     if (not isinstance(release, dict) or not positive_id(release.get("id"))
             or release.get("tag_name") != "v" + version
-            or release.get("draft") is not draft or release.get("prerelease") is not False):
+            or release.get("draft") is not draft or release.get("prerelease") is not prerelease):
         raise ReleaseError("Release identity or publication state does not match the request")
     metadata = release.get("assets")
     if not isinstance(metadata, list) or len(metadata) != len(assets):
@@ -545,18 +664,19 @@ def release_run_identity(environment):
 
 def record_publication(github, version, commit, assets, environment, destination,
                        signing_record=None, certificate_sha256=None, apple_records=None,
-                       apple_team_id=None, apple_identity=None):
+                       apple_team_id=None, apple_identity=None, kind="core"):
+    experimental = kind == "experimental"
     if signing_record is not None or certificate_sha256 is not None:
         verify_signing_record(signing_record, version, commit, assets, certificate_sha256)
     if apple_records is not None:
         verify_apple_records(apple_records, version, commit, assets, apple_team_id, apple_identity)
     run_id, attempt = release_run_identity(environment)
     published = github.request("GET", f"{API}/releases/tags/v{version}")
-    identifier = verify_release(published, assets, version, False)
+    identifier = verify_release(published, assets, version, False, prerelease=experimental)
     identities = {item["name"]: item["id"] for item in published["assets"]}
     verify_tag(github.request("GET", f"{API}/git/ref/tags/v{version}"), version, commit)
-    if verify_release(github.request("GET", f"{API}/releases/latest"),
-                      assets, version, False, identities) != identifier:
+    if not experimental and verify_release(github.request("GET", f"{API}/releases/latest"),
+                                           assets, version, False, identities) != identifier:
         raise ReleaseError("Cannot record provenance for an unconfirmed latest stable release")
     record = {"schema_version": 1, "repository": REPOSITORY, "version": version,
               "commit": commit, "run_id": run_id, "run_attempt": attempt,
@@ -584,7 +704,7 @@ def unique_json_object(pairs):
     return result
 
 
-def retained_publication(github, run_id, attempt, base):
+def retained_publication(github, run_id, attempt, base, branch="main"):
     name = f"launcher-release-provenance-{run_id}-{attempt}"
     artifacts = {}
     for page in range(1, MAX_PAGES + 1):
@@ -613,7 +733,7 @@ def retained_publication(github, run_id, attempt, base):
     workflow = artifact.get("workflow_run")
     if (type(artifact.get("expired")) is not bool
             or not isinstance(workflow, dict) or workflow.get("id") != run_id
-            or workflow.get("head_sha") != base or workflow.get("head_branch") != "main"):
+            or workflow.get("head_sha") != base or workflow.get("head_branch") != branch):
         raise ReleaseError("Release provenance artifact has mismatched run identity")
     if artifact["expired"]:
         return None
@@ -641,9 +761,11 @@ def retained_publication(github, run_id, attempt, base):
 
 
 def verified_release_push(github, root, environment):
+    reference = environment.get("GITHUB_REF")
+    pushed = reference[len("refs/heads/"):] if isinstance(reference, str) and reference.startswith("refs/heads/") else None
     if (environment.get("GITHUB_EVENT_NAME") != "push"
             or environment.get("GITHUB_REPOSITORY") != REPOSITORY
-            or environment.get("GITHUB_REF") != "refs/heads/main"
+            or not (pushed == "main" or pushed is not None and RELEASE_BRANCH.fullmatch(pushed))
             or environment.get("CI_SOURCE_COMMIT")):
         return False, "PRs, manual/scheduled runs, forks and reusable release builds keep normal validation."
     commit = require_sha(environment.get("GITHUB_SHA"))
@@ -664,8 +786,8 @@ def verified_release_push(github, root, environment):
     if (not isinstance(published, dict) or not isinstance(published.get("draft"), bool)
             or not isinstance(published.get("prerelease"), bool)):
         raise ReleaseError("Cannot determine the candidate release's publication state")
-    if published["draft"] or published["prerelease"]:
-        return False, "A draft or prerelease is not a verified stable release."
+    if published["draft"]:
+        return False, "A draft is not a verified published release."
     reference = github.request("GET", f"{API}/git/ref/tags/v{version}")
     target = reference.get("object") if isinstance(reference, dict) else None
     if not isinstance(target, dict):
@@ -686,8 +808,9 @@ def verified_release_push(github, root, environment):
             or reference["object"].get("type") != "commit" or reference["object"].get("sha") != commit):
         raise ReleaseError("Release-run branch does not bind this exact candidate")
     run = github.request("GET", f"{API}/actions/runs/{run_id}")
+    # Experimental and Cut Core runs start from main; Core hotfix runs start from their release branch.
     if (not isinstance(run, dict) or not positive_id(run.get("id")) or run.get("id") != run_id
-            or run.get("event") != "workflow_dispatch" or run.get("head_branch") != "main"
+            or run.get("event") != "workflow_dispatch" or run.get("head_branch") not in ("main", pushed)
             or run.get("head_sha") != base or run.get("path") != ".github/workflows/launcher-release.yml"
             or not isinstance(run.get("repository"), dict)
             or run["repository"].get("full_name") != REPOSITORY):
@@ -721,7 +844,7 @@ def verified_release_push(github, root, environment):
     attempt = jobs["publish"].get("run_attempt")
     if not positive_id(attempt):
         raise ReleaseError("Cannot identify the successful publication attempt")
-    record = retained_publication(github, run_id, attempt, base)
+    record = retained_publication(github, run_id, attempt, base, run["head_branch"])
     if record is None:
         return False, "Original publication provenance is missing or expired; running normal checks."
     if (not isinstance(record, dict) or type(record.get("schema_version")) is not int
@@ -748,7 +871,8 @@ def verified_release_push(github, root, environment):
             raise ReleaseError("Published installer exceeds the updater size limit")
         assets.append(Asset(Path(item["name"]), item["size"], item["sha256"]))
         identities[item["name"]] = item["id"]
-    if verify_release(published, assets, version, False, identities) != record["release_id"]:
+    if verify_release(published, assets, version, False, identities,
+                      prerelease=published["prerelease"]) != record["release_id"]:
         raise ReleaseError("Published release ID changed from the original publication")
     if {asset.path.name for asset in assets} != expected_names:
         raise ReleaseError("Published release assets were duplicated or substituted")
@@ -768,16 +892,23 @@ def verified_release_push(github, root, environment):
 
 
 def publish(github, version, commit, assets, signing_record=None, certificate_sha256=None,
-            apple_records=None, apple_team_id=None, apple_identity=None):
+            apple_records=None, apple_team_id=None, apple_identity=None, kind="core"):
+    experimental = kind == "experimental"
     if signing_record is not None or certificate_sha256 is not None:
         verify_signing_record(signing_record, version, commit, assets, certificate_sha256)
     if apple_records is not None:
         verify_apple_records(apple_records, version, commit, assets, apple_team_id, apple_identity)
-    require_unused_version(github, version)
+    previous = require_unused_version(github, version, experimental)
     tag = "v" + version
     reference = github.request("POST", f"{API}/git/refs",
                                {"ref": "refs/tags/" + tag, "sha": commit})
     verify_tag(reference, version, commit)
+    request = {"tag_name": tag, "target_commitish": commit}
+    if previous is not None:
+        request["previous_tag_name"] = previous
+    notes = github.request("POST", f"{API}/releases/generate-notes", request)
+    if not isinstance(notes, dict) or not isinstance(notes.get("body"), str):
+        raise ReleaseError("GitHub did not return generated release notes")
     signing_notice = ("Installers are unsigned; macOS packages are not notarized. "
                       if signing_record is None else
                       "The Windows MSI is Authenticode-signed and timestamped through SignPath. "
@@ -798,27 +929,34 @@ def publish(github, version, commit, assets, signing_record=None, certificate_sh
             "The Flatpak bundle runs on any Linux x64 desktop with Flatpak and is updated by installing a newer bundle. "
             f"{signing_notice}"
             "SHA-256 files provide integrity checks, not independent publisher signing.\n")
+    if experimental:
+        body = ("**Experimental launcher build** for testing upcoming changes. Only launchers that opted in to "
+                "experimental launcher updates are offered it; everyone else stays on the Core channel.\n\n" + body)
     release = github.request("POST", f"{API}/releases", {
-        "tag_name": tag, "target_commitish": commit, "name": f"MegaMek Launcher {version}",
-        "body": body, "generate_release_notes": True, "draft": True, "prerelease": False,
+        "tag_name": tag, "target_commitish": commit,
+        "name": f"MegaMek Launcher {version}{' Experimental' if experimental else ''}",
+        "body": body + "\n" + notes["body"], "generate_release_notes": False,
+        "draft": True, "prerelease": experimental,
     })
-    identifier = verify_release(release, [], version, True)
+    identifier = verify_release(release, [], version, True, prerelease=experimental)
     identities = {}
     for asset in assets:
         metadata = github.request("POST", f"https://uploads.github.com/{API}/releases/{identifier}"
                                   f"/assets?name={quote(asset.path.name, safe='')}", file=asset.path)
         identities[asset.path.name] = verify_asset(metadata, asset, version, release.get("html_url"))
     staged = github.request("GET", f"{API}/releases/{identifier}")
-    if verify_release(staged, assets, version, True, identities) != identifier:
+    if verify_release(staged, assets, version, True, identities, experimental) != identifier:
         raise ReleaseError("Staged release ID changed")
     verify_tag(github.request("GET", f"{API}/git/ref/tags/{tag}"), version, commit)
     published = github.request("PATCH", f"{API}/releases/{identifier}",
-                               {"draft": False, "prerelease": False, "make_latest": "true"})
-    if verify_release(published, assets, version, False, identities) != identifier:
+                               {"draft": False, "prerelease": experimental,
+                                "make_latest": "false" if experimental else "true"})
+    if verify_release(published, assets, version, False, identities, experimental) != identifier:
         raise ReleaseError("Published release ID changed; inspect GitHub before further action")
-    latest = github.request("GET", f"{API}/releases/latest")
-    if verify_release(latest, assets, version, False, identities) != identifier:
-        raise ReleaseError("Published release is not the latest stable release; inspect GitHub")
+    if not experimental:
+        latest = github.request("GET", f"{API}/releases/latest")
+        if verify_release(latest, assets, version, False, identities) != identifier:
+            raise ReleaseError("Published release is not the latest stable release; inspect GitHub")
     print(f"Published https://github.com/{REPOSITORY}/releases/tag/{tag}")
 
 
@@ -826,6 +964,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("prepare", "candidate", "publish", "record", "finalize",
                                            "ci-plan", "signing-plan"))
+    parser.add_argument("--release", choices=RELEASE_KINDS)
     parser.add_argument("--version")
     parser.add_argument("--commit")
     parser.add_argument("--assets", type=Path)
@@ -841,6 +980,11 @@ def main():
     args = parser.parse_args()
     root = Path.cwd()
     github = GitHub()
+    if args.command in ("signing-plan", "ci-plan"):
+        if args.release is not None:
+            raise ReleaseError(f"{args.command} does not take a release type")
+    elif args.release is None:
+        raise ReleaseError("Release commands require --release experimental, core or cut-core")
     if args.command == "signing-plan":
         if any(value is not None for value in (args.version, args.commit, args.assets, args.base,
                                                args.provenance, args.signing_verification,
@@ -884,11 +1028,12 @@ def main():
         dispatched = require_sha(os.environ.get("GITHUB_SHA"))
         verify_checkout(root, dispatched)
         if args.command == "prepare":
-            version, commit, _, _ = prepare_patch(github, root, os.environ)
-            print(f"Validated next patch {version} from {commit}; no remote writes performed")
+            version, commit, _, _ = prepare_patch(github, root, os.environ, args.release)
+            print(f"Validated {args.release} launcher {version} from {commit}; no remote writes performed")
         else:
-            version, commit, base = prepare_candidate(github, root, os.environ)
-            print(f"Prepared launcher {version} at {commit}; main remains at {base}")
+            version, commit, base = prepare_candidate(github, root, os.environ, args.release)
+            print(f"Prepared {args.release} launcher {version} at {commit}; "
+                  f"{release_branch(args.release, os.environ)} remains at {base}")
         with Path(output).open("a", encoding="utf-8") as file:
             file.write(f"version={version}\ncommit={commit}\n")
             if args.command == "candidate":
@@ -896,6 +1041,7 @@ def main():
     else:
         if args.version is None or args.commit is None or args.assets is None:
             raise ReleaseError("Publication requires the exact prepared commit and artifact directory")
+        release_branch(args.release, os.environ)
         commit = validate_source(args.version, root, os.environ, args.commit)
         verify_checkout(root, commit)
         assets = validate_files(args.assets, args.version)
@@ -923,17 +1069,17 @@ def main():
                 raise ReleaseError("Publication recording requires only the exact source, assets and output")
             record_publication(github, args.version, commit, assets, os.environ, args.provenance,
                                signing_record, args.signer_certificate_sha256,
-                               apple_records, args.apple_team_id, args.apple_signing_identity)
+                               apple_records, args.apple_team_id, args.apple_signing_identity, args.release)
             return
         if args.provenance is not None:
             raise ReleaseError("Only publication recording accepts a provenance output")
         if args.command == "publish":
             if args.base is not None:
-                raise ReleaseError("Publication does not update main; use finalize afterward")
+                raise ReleaseError("Publication does not update branches; use finalize afterward")
             publish(github, args.version, commit, assets, signing_record, args.signer_certificate_sha256,
-                    apple_records, args.apple_team_id, args.apple_signing_identity)
+                    apple_records, args.apple_team_id, args.apple_signing_identity, args.release)
         else:
-            finalize_main(github, args.version, commit, require_sha(args.base), assets)
+            finalize_release(github, args.version, commit, require_sha(args.base), assets, args.release)
 
 
 if __name__ == "__main__":

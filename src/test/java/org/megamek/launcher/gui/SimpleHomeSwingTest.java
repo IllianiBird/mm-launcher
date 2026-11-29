@@ -953,7 +953,7 @@ class SimpleHomeSwingTest {
             JCheckBox checkbox = waitFor(
                     () -> find(frame, "showExperimentalReleasesCheckbox"));
             assertFalse(checkbox.isSelected());
-            assertEquals("Show Experimental releases", checkbox.getText());
+            assertEquals("Show Experimental game releases", checkbox.getText());
             JLabel warning = find(frame, "experimentalReleasesWarning");
             assertTrue(warning.getText().contains("may break things"));
 

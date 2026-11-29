@@ -7,7 +7,7 @@ There is one joined, accessible split **Install latest MekHQ Core** control. Its
 is the plain-language Core/all-three-program action; Core is the release for playing. By default
 the distinct arrow segment opens exactly two fixed rows: **Install latest MegaMek Core** and
 **Install latest MegaMekLab Core**. Experimental builds help us test and may break things, so they
-appear only after the player turns on **Show Experimental releases** in Settings. The popup then
+appear only after the player turns on **Show Experimental game releases** in Settings. The popup then
 adds, in this order, **Install latest MekHQ Experimental**, **Install latest MegaMek Experimental**,
 and **Install latest MegaMekLab Experimental**.
 There is no redundant MekHQ Core row and no exact-picker
@@ -44,7 +44,7 @@ One display-only worker discovers bounded complete suite records and resolves th
 choices, or all six when Experimental is shown, with explicit unavailability per channel and
 repeated release-ID caching. With Experimental shown, an Experimental-only bootstrap enables the
 three Experimental rows while the Core default remains disabled; it never changes the default or
-invents a fallback. Changing **Show Experimental releases** discards the cached snapshot. Concurrent retry activation is deduplicated. A successful immutable
+invents a fallback. Changing **Show Experimental game releases** discards the cached snapshot. Concurrent retry activation is deduplicated. A successful immutable
 snapshot is cached only in the `LauncherFrame` session. It updates the current Home controls
 together; a late result may populate that cache but cannot mutate disposed, replaced, non-empty,
 or non-Home components. Home re-render/reload, page transitions, confirmation cancellation/close,
@@ -160,7 +160,7 @@ Once a copy is installed somewhere else, later suggestions use that copy's paren
 disappears or a copy is installed back into the default.
 
 On managed Installations, one Product/Release type/**Fetch releases** row defaults to MekHQ/Core and
-offers Experimental only when **Show Experimental releases** is on. It shows the channel's current
+offers Experimental only when **Show Experimental game releases** is on. It shows the channel's current
 product plus paged history from that channel's complete records, newest first. All three product
 references must validate for each displayed target; titles and prerelease flags never infer a
 channel.

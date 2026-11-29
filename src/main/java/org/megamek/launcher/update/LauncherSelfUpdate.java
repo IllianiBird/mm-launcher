@@ -70,6 +70,9 @@ public final class LauncherSelfUpdate {
     private static final String UPGRADE = "{616FFD64-0D7F-4FBE-9BB9-63FD6D9D32FA}";
     private static final URI LATEST = URI.create(
             "https://api.github.com/repos/MegaMek/mm-launcher/releases/latest");
+    // Experimental builds are GitHub prereleases, which releases/latest never returns.
+    private static final URI RECENT = URI.create(
+            "https://api.github.com/repos/MegaMek/mm-launcher/releases?per_page=30");
     private static final Pattern VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+");
     private static final Pattern TAG = Pattern.compile("v?[0-9]+\\.[0-9]+\\.[0-9]+");
     private static final long LIMIT = 300L * 1024 * 1024;
@@ -212,6 +215,15 @@ public final class LauncherSelfUpdate {
     }
 
     public Candidate check() throws IOException, InterruptedException {
+        return check(false);
+    }
+
+    /**
+     * Finds a newer installer for this native installation. With {@code experimental}, the
+     * newest published release of either channel is offered, so Experimental builds are
+     * included; otherwise only the latest Core (stable) release is.
+     */
+    public Candidate check(boolean experimental) throws IOException, InterruptedException {
         if (!available() || !VERSION.matcher(currentVersion()).matches()) {
             throw new IOException("Launcher self-update requires a supported native installation");
         }
@@ -220,8 +232,8 @@ public final class LauncherSelfUpdate {
             nativeUpdater.verifyInstalledVersion(currentVersion());
             nativeUpdater.verifyInstallerTools();
         }
-        return parseCandidate(latestReleaseMetadata(), currentVersion(), nativeUpdater == null
-                ? "windows-x64.msi" : nativeUpdater.suffix(currentVersion()));
+        return parseCandidate(latestReleaseMetadata(experimental), currentVersion(), nativeUpdater == null
+                ? "windows-x64.msi" : nativeUpdater.suffix(currentVersion()), experimental);
     }
 
     /**
@@ -229,14 +241,19 @@ public final class LauncherSelfUpdate {
      * or {@link InstallerToolsUnavailableException}); null when current.
      */
     public Release checkRelease() throws IOException, InterruptedException {
+        return checkRelease(false);
+    }
+
+    /** Like {@link #checkRelease()}, also considering Experimental builds when asked to. */
+    public Release checkRelease(boolean experimental) throws IOException, InterruptedException {
         if (!VERSION.matcher(currentVersion()).matches()) {
             throw new IOException("Launcher update checks require a released launcher version");
         }
-        return parseRelease(latestReleaseMetadata(), currentVersion());
+        return parseRelease(latestReleaseMetadata(experimental), currentVersion(), experimental);
     }
 
-    private byte[] latestReleaseMetadata() throws IOException, InterruptedException {
-        try (var response = transport.get(LATEST, "application/vnd.github+json")) {
+    private byte[] latestReleaseMetadata(boolean experimental) throws IOException, InterruptedException {
+        try (var response = transport.get(experimental ? RECENT : LATEST, "application/vnd.github+json")) {
             if (response.status() != 200) {
                 GitHubRateLimitException limited = GitHubRateLimitException.from(response);
                 if (limited != null) throw limited;
@@ -249,15 +266,50 @@ public final class LauncherSelfUpdate {
     }
 
     Release parseRelease(byte[] metadata, String installedVersion) throws IOException {
-        String tag = stableTag(json.readTree(metadata));
+        return parseRelease(metadata, installedVersion, false);
+    }
+
+    Release parseRelease(byte[] metadata, String installedVersion, boolean experimental) throws IOException {
+        String tag = selectRelease(json.readTree(metadata), experimental).path("tag_name").asText();
         String version = tag.replaceFirst("^v", "");
         if (compare(version, installedVersion) <= 0) return null;
         return new Release(version, URI.create("https://github.com/MegaMek/mm-launcher/releases/tag/" + tag));
     }
 
-    private static String stableTag(JsonNode release) throws IOException {
+    /**
+     * Core reads the single {@code releases/latest} object, which GitHub never fills with a
+     * prerelease. Experimental reads the recent releases list and takes the highest published
+     * version of either channel: both share one version counter, so the highest is the newest.
+     */
+    private static JsonNode selectRelease(JsonNode metadata, boolean experimental) throws IOException {
+        if (!experimental) {
+            releaseTag(metadata, false);
+            return metadata;
+        }
+        if (metadata == null || !metadata.isArray()) throw new IOException("Invalid launcher release list");
+        JsonNode newest = null;
+        String newestVersion = null;
+        for (JsonNode release : metadata) {
+            String tag;
+            try {
+                tag = releaseTag(release, true);
+            } catch (IOException skipped) {
+                continue;
+            }
+            String version = tag.replaceFirst("^v", "");
+            if (newest == null || compare(version, newestVersion) > 0) {
+                newest = release;
+                newestVersion = version;
+            }
+        }
+        if (newest == null) throw new IOException("No published official launcher release is available");
+        return newest;
+    }
+
+    private static String releaseTag(JsonNode release, boolean allowPrerelease) throws IOException {
         if (release == null || !release.isObject() || release.path("draft").asBoolean(true)
-                || release.path("prerelease").asBoolean(true)) {
+                || !release.path("prerelease").isBoolean()
+                || (!allowPrerelease && release.path("prerelease").asBoolean())) {
             throw new IOException("No stable official launcher release is available");
         }
         String tag = release.path("tag_name").asText("");
@@ -270,8 +322,13 @@ public final class LauncherSelfUpdate {
     }
 
     Candidate parseCandidate(byte[] metadata, String installedVersion, String suffix) throws IOException {
-            JsonNode release = json.readTree(metadata);
-            String tag = stableTag(release);
+        return parseCandidate(metadata, installedVersion, suffix, false);
+    }
+
+    Candidate parseCandidate(byte[] metadata, String installedVersion, String suffix, boolean experimental)
+            throws IOException {
+            JsonNode release = selectRelease(json.readTree(metadata), experimental);
+            String tag = release.path("tag_name").asText();
             String version = tag.replaceFirst("^v", "");
             if (compare(version, installedVersion) <= 0) return null;
             String name = "MegaMek-Launcher-" + version + "-" + suffix;

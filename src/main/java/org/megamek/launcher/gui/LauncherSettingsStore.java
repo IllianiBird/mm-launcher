@@ -59,7 +59,8 @@ import java.util.function.UnaryOperator;
  * Per-copy automatic-check choices live solely in ChannelPreferenceStore.
  */
 final class LauncherSettingsStore {
-    static final int SCHEMA = 8;
+    static final int SCHEMA = 9;
+    private static final int LAUNCHER_CHANNEL_FREE_SCHEMA = 8;
     private static final int LANGUAGE_FREE_SCHEMA = 7;
     private static final int INTRO_FREE_SCHEMA = 6;
     private static final int INSTALL_PARENT_FREE_SCHEMA = 5;
@@ -101,11 +102,7 @@ final class LauncherSettingsStore {
             if (version == null || !version.canConvertToInt()) {
                 throw new IOException("unsupported launcher settings schema");
             }
-            if (version.intValue() != SCHEMA && version.intValue() != LANGUAGE_FREE_SCHEMA
-                    && version.intValue() != INTRO_FREE_SCHEMA
-                    && version.intValue() != INSTALL_PARENT_FREE_SCHEMA
-                    && version.intValue() != RELEASE_CHOICE_FREE_SCHEMA
-                    && version.intValue() != APPEARANCE_FREE_SCHEMA) {
+            if (version.intValue() < APPEARANCE_FREE_SCHEMA || version.intValue() > SCHEMA) {
                 throw new IOException("unsupported launcher settings schema");
             }
             com.fasterxml.jackson.databind.JsonNode java =
@@ -124,7 +121,7 @@ final class LauncherSettingsStore {
                 AppearanceFreeSettings previous =
                         mapper.treeToValue(tree, AppearanceFreeSettings.class);
                 settings = new Settings(SCHEMA, previous.defaultJavaExecutable(),
-                        previous.defaultJavaFeature(), Appearance.DEFAULT, false, null, true, null);
+                        previous.defaultJavaFeature(), Appearance.DEFAULT, false, null, true, null, false);
             } else {
                 com.fasterxml.jackson.databind.JsonNode appearance = tree.get("appearance");
                 if (appearance == null || !appearance.isObject()
@@ -142,8 +139,7 @@ final class LauncherSettingsStore {
                 } else if (!tree.path("showExperimental").isBoolean()) {
                     throw new IOException("release settings have invalid types");
                 }
-                if (version.intValue() != SCHEMA && version.intValue() != LANGUAGE_FREE_SCHEMA
-                        && version.intValue() != INTRO_FREE_SCHEMA) {
+                if (version.intValue() <= INSTALL_PARENT_FREE_SCHEMA) {
                     // Schemas 4 and 5 predate the remembered install folder.
                     if (tree.has("installParent")) {
                         throw new IOException("unsupported launcher settings schema");
@@ -155,7 +151,7 @@ final class LauncherSettingsStore {
                         throw new IOException("install folder setting has invalid types");
                     }
                 }
-                if (version.intValue() != SCHEMA && version.intValue() != LANGUAGE_FREE_SCHEMA) {
+                if (version.intValue() <= INTRO_FREE_SCHEMA) {
                     // Schemas 4 to 6 predate the intro setting; they read as playing it.
                     if (tree.has("playIntro")) {
                         throw new IOException("unsupported launcher settings schema");
@@ -164,17 +160,26 @@ final class LauncherSettingsStore {
                 } else if (!tree.path("playIntro").isBoolean()) {
                     throw new IOException("intro setting has invalid types");
                 }
-                if (version.intValue() != SCHEMA) {
+                if (version.intValue() <= LANGUAGE_FREE_SCHEMA) {
                     // Schemas 4 to 7 predate the language setting; they read as the system language.
                     if (tree.has("language")) {
                         throw new IOException("unsupported launcher settings schema");
                     }
-                    object.put("schemaVersion", SCHEMA).putNull("language");
+                    object.putNull("language");
                 } else {
                     com.fasterxml.jackson.databind.JsonNode language = tree.get("language");
                     if (language == null || !(language.isNull() || language.isTextual())) {
                         throw new IOException("language setting has invalid types");
                     }
+                }
+                if (version.intValue() <= LAUNCHER_CHANNEL_FREE_SCHEMA) {
+                    // Schemas 4 to 8 predate Experimental launcher updates; they read as Core only.
+                    if (tree.has("experimentalLauncherUpdates")) {
+                        throw new IOException("unsupported launcher settings schema");
+                    }
+                    object.put("schemaVersion", SCHEMA).put("experimentalLauncherUpdates", false);
+                } else if (!tree.path("experimentalLauncherUpdates").isBoolean()) {
+                    throw new IOException("launcher update setting has invalid types");
                 }
                 settings = mapper.treeToValue(tree, Settings.class);
             }
@@ -196,34 +201,44 @@ final class LauncherSettingsStore {
         }
         return update(settings -> new Settings(SCHEMA, canonical.toString(), feature,
                 settings.appearance(), settings.showExperimental(), settings.installParent(),
-                settings.playIntro(), settings.language()));
+                settings.playIntro(), settings.language(), settings.experimentalLauncherUpdates()));
     }
 
     Settings writeAppearance(LauncherAppearance appearance) throws IOException {
         Appearance stored = Appearance.of(appearance);
         return update(settings -> new Settings(SCHEMA, settings.defaultJavaExecutable(),
                 settings.defaultJavaFeature(), stored, settings.showExperimental(),
-                settings.installParent(), settings.playIntro(), settings.language()));
+                settings.installParent(), settings.playIntro(), settings.language(),
+                settings.experimentalLauncherUpdates()));
     }
 
     Settings writeShowExperimental(boolean showExperimental) throws IOException {
         return update(settings -> new Settings(SCHEMA, settings.defaultJavaExecutable(),
                 settings.defaultJavaFeature(), settings.appearance(), showExperimental,
-                settings.installParent(), settings.playIntro(), settings.language()));
+                settings.installParent(), settings.playIntro(), settings.language(),
+                settings.experimentalLauncherUpdates()));
+    }
+
+    Settings writeExperimentalLauncherUpdates(boolean experimentalLauncherUpdates) throws IOException {
+        return update(settings -> new Settings(SCHEMA, settings.defaultJavaExecutable(),
+                settings.defaultJavaFeature(), settings.appearance(), settings.showExperimental(),
+                settings.installParent(), settings.playIntro(), settings.language(),
+                experimentalLauncherUpdates));
     }
 
     Settings writePlayIntro(boolean playIntro) throws IOException {
         return update(settings -> new Settings(SCHEMA, settings.defaultJavaExecutable(),
                 settings.defaultJavaFeature(), settings.appearance(),
                 settings.showExperimental(), settings.installParent(), playIntro,
-                settings.language()));
+                settings.language(), settings.experimentalLauncherUpdates()));
     }
 
     /** Saves the launcher's language; {@code null} follows the operating system's language. */
     Settings writeLanguage(String language) throws IOException {
         return update(settings -> new Settings(SCHEMA, settings.defaultJavaExecutable(),
                 settings.defaultJavaFeature(), settings.appearance(),
-                settings.showExperimental(), settings.installParent(), settings.playIntro(), language));
+                settings.showExperimental(), settings.installParent(), settings.playIntro(), language,
+                settings.experimentalLauncherUpdates()));
     }
 
     /** Remembers where new installs are suggested; {@code null} returns to the platform default. */
@@ -231,7 +246,8 @@ final class LauncherSettingsStore {
         String stored = parent == null ? null : parent.normalize().toString();
         return update(settings -> new Settings(SCHEMA, settings.defaultJavaExecutable(),
                 settings.defaultJavaFeature(), settings.appearance(),
-                settings.showExperimental(), stored, settings.playIntro(), settings.language()));
+                settings.showExperimental(), stored, settings.playIntro(), settings.language(),
+                settings.experimentalLauncherUpdates()));
     }
 
     /**
@@ -386,14 +402,15 @@ final class LauncherSettingsStore {
      * {@code installParent} is the folder that holds the last new install, or {@code null} for the
      * platform default. {@code playIntro} plays the greeting, opening and scan when the launcher
      * opens and comes back. {@code language} is one of {@link I18n#LOCALE_CHOICES}, or {@code null} for the
-     * operating system's language.
+     * operating system's language. {@code experimentalLauncherUpdates} also offers this launcher's own
+     * Experimental (prerelease) builds; turning it off never downgrades, it waits for Core to catch up.
      */
     record Settings(int schemaVersion, String defaultJavaExecutable,
                     Integer defaultJavaFeature, Appearance appearance,
                     boolean showExperimental, String installParent, boolean playIntro,
-                    String language) {
+                    String language, boolean experimentalLauncherUpdates) {
         static final Settings DEFAULT =
-                new Settings(SCHEMA, null, null, Appearance.DEFAULT, false, null, true, null);
+                new Settings(SCHEMA, null, null, Appearance.DEFAULT, false, null, true, null, false);
     }
 
     /**

@@ -87,7 +87,7 @@ published digest, from the one exact size-bounded transfer; this does not add in
 authenticity.
 
 Successful imported-copy adoption chooses Core (default) or, when the player has turned on
-**Show Experimental releases**, Experimental exactly once, and publishes that fixed preference
+**Show Experimental game releases**, Experimental exactly once, and publishes that fixed preference
 only after the local copy has matched one exact official ancestor. Static inspection reports the
 primary bundle's version (MekHQ, otherwise Lab, otherwise MegaMek); this is not proof of official
 ownership. Automatic adoption compares that normalized observed identity with each channel's
@@ -157,7 +157,7 @@ of product targets referenced by records of the selected channel, newest first. 
 the current product exactly once; older rows are that channel's history. The current record and
 displayed records' three-product references must validate. Browsed choices retain their exact
 record asset source through planning and transfer revalidation, so a newer record cannot silently
-retarget them. The picker offers Core only unless **Show Experimental releases** is on.
+retarget them. The picker offers Core only unless **Show Experimental game releases** is on.
 Explicit advanced CLI exact-release and legacy-ancestor adoption routes remain available, but are
 not channel discovery or a fallback that assembles a suite. See [the CI update proposal](../ci_update.md).
 
@@ -176,7 +176,7 @@ the original **Unable to check** result.
 
 The main first-run **Install latest MekHQ Core** action explicitly persists Core for the MekHQ
 repository. By default its split menu adds only MegaMek Core and MegaMekLab Core. Settings has a
-**Show Experimental releases** option, off by default and stored in the launcher settings file
+**Show Experimental game releases** option, off by default and stored in the launcher settings file
 (schema 5 and later), with the warning that Experimental builds may break things. Turning it on requires
 confirming a dialog that says Experimental releases are for testing and features may break or be
 incomplete; cancelling leaves it off. When it is on, the menu
@@ -194,7 +194,7 @@ adopted managed installations always initialize their per-installation check-on-
 true. There is no configurable global or new-install default. The normal quote binds its exact
 repository/product set/channel/source version and registry/default snapshot without carrying a
 check preference or Settings revision. Settings schemas 3 and 4 hold no channel data; they read
-with **Show Experimental releases** off and are rewritten as the current schema on the next
+with **Show Experimental game releases** off and are rewritten as the current schema on the next
 change; schemas 3 to 5 also read with no remembered install folder, and schemas 3 to 6 read
 with the intro animation on. Older
 Settings schemas are rejected rather than migrated. Absent/corrupt/unknown channels remain Unknown
