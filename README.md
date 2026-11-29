@@ -108,7 +108,9 @@ the installed version and quietly saves clean success in local diagnostics, with
 success popup. On Windows a failed update rolls back to the previous launcher, which the
 helper reopens to show the failure. Failures, restart-required notices and staged installer cleanup warnings remain
 visible. Settings offers a manual check. Update checks read the latest Core (stable) release; with
-**Get Experimental launcher updates** on, they take the newest published release of either channel.
+**Get Experimental launcher updates** on, they take the newest published release of either channel,
+paging through the release list (up to ten pages of 30) until they reach the newest Experimental
+build, and fail the check rather than decide from a partial list.
 macOS uses the matching Intel or Apple Silicon package and opens Apple's Installer,
 including its normal authorization and security checks. The helper waits for Installer to
 close and confirms the package receipt and app version before reopening.

@@ -71,8 +71,10 @@ public final class LauncherSelfUpdate {
     private static final URI LATEST = URI.create(
             "https://api.github.com/repos/MegaMek/mm-launcher/releases/latest");
     // Experimental builds are GitHub prereleases, which releases/latest never returns.
-    private static final URI RECENT = URI.create(
-            "https://api.github.com/repos/MegaMek/mm-launcher/releases?per_page=30");
+    private static final String RELEASE_LIST =
+            "https://api.github.com/repos/MegaMek/mm-launcher/releases?per_page=";
+    static final int RELEASE_PAGE_SIZE = 30;
+    static final int RELEASE_PAGE_LIMIT = 10;
     private static final Pattern VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+");
     private static final Pattern TAG = Pattern.compile("v?[0-9]+\\.[0-9]+\\.[0-9]+");
     private static final long LIMIT = 300L * 1024 * 1024;
@@ -253,7 +255,37 @@ public final class LauncherSelfUpdate {
     }
 
     private byte[] latestReleaseMetadata(boolean experimental) throws IOException, InterruptedException {
-        try (var response = transport.get(experimental ? RECENT : LATEST, "application/vnd.github+json")) {
+        return experimental ? experimentalReleaseList() : releaseMetadata(LATEST);
+    }
+
+    /**
+     * Reads the release list, newest first, through the most recent published Experimental
+     * build. Each channel's versions only rise, and an Experimental build is newer than every
+     * release before it, so the highest version seen by then is the highest there is. Core
+     * hotfixes can push that build past the first page, so pages are followed up to a bound,
+     * and a list that runs past the bound is refused rather than read in part.
+     */
+    byte[] experimentalReleaseList() throws IOException, InterruptedException {
+        var releases = json.createArrayNode();
+        for (int page = 1; page <= RELEASE_PAGE_LIMIT; page++) {
+            JsonNode list = json.readTree(releaseMetadata(URI.create(
+                    RELEASE_LIST + RELEASE_PAGE_SIZE + "&page=" + page)));
+            if (list == null || !list.isArray() || list.size() > RELEASE_PAGE_SIZE) {
+                throw new IOException("Invalid launcher release list");
+            }
+            boolean experimentalSeen = false;
+            for (JsonNode release : list) {
+                releases.add(release);
+                experimentalSeen |= isPublishedExperimental(release);
+            }
+            if (experimentalSeen || list.size() < RELEASE_PAGE_SIZE) return json.writeValueAsBytes(releases);
+        }
+        throw new IOException("Launcher release list exceeds " + RELEASE_PAGE_LIMIT
+                + " pages without an Experimental build; refusing partial discovery");
+    }
+
+    private byte[] releaseMetadata(URI uri) throws IOException, InterruptedException {
+        try (var response = transport.get(uri, "application/vnd.github+json")) {
             if (response.status() != 200) {
                 GitHubRateLimitException limited = GitHubRateLimitException.from(response);
                 if (limited != null) throw limited;
@@ -276,10 +308,20 @@ public final class LauncherSelfUpdate {
         return new Release(version, URI.create("https://github.com/MegaMek/mm-launcher/releases/tag/" + tag));
     }
 
+    private static boolean isPublishedExperimental(JsonNode release) {
+        try {
+            releaseTag(release, true);
+            return release.path("prerelease").asBoolean();
+        } catch (IOException skipped) {
+            return false;
+        }
+    }
+
     /**
      * Core reads the single {@code releases/latest} object, which GitHub never fills with a
-     * prerelease. Experimental reads the recent releases list and takes the highest published
-     * version of either channel: both share one version counter, so the highest is the newest.
+     * prerelease. Experimental reads the release list through its newest Experimental build and
+     * takes the highest published version of either channel: both share one version counter, so
+     * the highest is the newest.
      */
     private static JsonNode selectRelease(JsonNode metadata, boolean experimental) throws IOException {
         if (!experimental) {

@@ -155,6 +155,58 @@ class NativeLauncherUpdateTest {
                         .getBytes(StandardCharsets.UTF_8), "0.1.0", true));
     }
 
+    private static String release(String tag, boolean prerelease) {
+        return "{\"tag_name\":\"" + tag + "\",\"draft\":false,\"prerelease\":" + prerelease + ",\"assets\":[]}";
+    }
+
+    @Test
+    void experimentalDiscoveryFollowsPagesPastCoreHotfixesToTheNewestExperimentalBuild() throws Exception {
+        int size = LauncherSelfUpdate.RELEASE_PAGE_SIZE;
+        List<String> hotfixes = new ArrayList<>(List.of(release("nightly", true)));
+        for (int patch = 0; hotfixes.size() < size; patch++) hotfixes.add(release("v0.14." + (100 - patch), false));
+        // A stray prerelease tag on the full first page must not stop the paging early.
+        String firstPage = "[" + String.join(",", hotfixes) + "]";
+        // Full too, so only the Experimental build on it stops the paging.
+        List<String> second = new ArrayList<>(List.of(release("v0.14.70", false), release("v0.15.1", true)));
+        for (int patch = 0; second.size() < size; patch++) second.add(release("v0.13." + (90 - patch), false));
+        String secondPage = "[" + String.join(",", second) + "]";
+        List<URI> requested = new ArrayList<>();
+        ReleaseTransport transport = (uri, accept) -> {
+            requested.add(uri);
+            String body = uri.getQuery().endsWith("&page=1") ? firstPage
+                    : uri.getQuery().endsWith("&page=2") ? secondPage : "[]";
+            return new ReleaseTransport.Response(200, Map.of(),
+                    new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
+        };
+        LauncherSelfUpdate updater = new LauncherSelfUpdate(transport);
+        byte[] list = updater.experimentalReleaseList();
+        assertEquals("0.15.1", updater.parseRelease(list, "0.14.42", true).version(),
+                "an Experimental build behind a full page of Core hotfixes is still found");
+        assertEquals(2, requested.size(), "paging stops at the page holding the newest Experimental build");
+        assertTrue(requested.getFirst().toString().endsWith("releases?per_page=" + size + "&page=1"));
+
+        requested.clear();
+        ReleaseTransport coreOnly = (uri, accept) -> {
+            requested.add(uri);
+            return new ReleaseTransport.Response(200, Map.of(),
+                    new ByteArrayInputStream(firstPage.getBytes(StandardCharsets.UTF_8)));
+        };
+        IOException partial = assertThrows(IOException.class,
+                () -> new LauncherSelfUpdate(coreOnly).experimentalReleaseList());
+        assertTrue(partial.getMessage().contains("partial discovery"), partial.getMessage());
+        assertEquals(LauncherSelfUpdate.RELEASE_PAGE_LIMIT, requested.size(),
+                "full pages without an Experimental build stop at the bound");
+
+        ReleaseTransport shortList = (uri, accept) -> new ReleaseTransport.Response(200, Map.of(),
+                new ByteArrayInputStream(
+                        "[{\"tag_name\":\"v0.14.43\",\"draft\":false,\"prerelease\":false,\"assets\":[]}]"
+                                .getBytes(StandardCharsets.UTF_8)));
+        LauncherSelfUpdate beforeAnyExperimental = new LauncherSelfUpdate(shortList);
+        assertEquals("0.14.43", beforeAnyExperimental.parseRelease(
+                beforeAnyExperimental.experimentalReleaseList(), "0.14.42", true).version(),
+                "a complete list without Experimental builds offers the newest Core release");
+    }
+
     @Test
     void experimentalInstallerComesFromThePrereleaseItWasPublishedWith() throws Exception {
         String sha = "a".repeat(64);
