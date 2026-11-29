@@ -150,7 +150,12 @@ final class RealUpdateFiles {
     }
 
     static void deleteOwnedTree(Path root) throws IOException {
-        StrictPathSafety.deleteOwnedTree(root, "refusing cleanup through unexpected update link: ");
+        deleteOwnedTree(root, null);
+    }
+
+    static void deleteOwnedTree(Path root, Path deleteLast) throws IOException {
+        StrictPathSafety.deleteOwnedTree(root, "refusing cleanup through unexpected update link: ",
+                deleteLast);
     }
 
     static boolean emptyDirectory(Path path) throws IOException {

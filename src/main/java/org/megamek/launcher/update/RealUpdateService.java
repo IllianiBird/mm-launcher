@@ -1443,7 +1443,8 @@ public final class RealUpdateService {
     private static void deleteValidatedTransaction(Path transaction, RealUpdateJournal journal)
             throws IOException {
         validateTransactionTree(transaction, journal);
-        RealUpdateFiles.deleteOwnedTree(transaction);
+        // The journal goes last, so a cleanup that fails partway can still be recovered.
+        RealUpdateFiles.deleteOwnedTree(transaction, transaction.resolve("journal.json"));
     }
 
     private static void validateTransactionTree(Path transaction, RealUpdateJournal journal)
