@@ -37,6 +37,7 @@ import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.sun.nio.file.ExtendedOpenOption;
 import org.megamek.launcher.update.InstallationDirectory;
 import org.megamek.launcher.update.StrictPathSafety;
 
@@ -54,6 +55,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -68,6 +70,11 @@ public final class RootCoordinator {
     private static final Duration LOCK_LIMIT = Duration.ofSeconds(30);
     /** Clock corrections may move the boot time slightly. */
     private static final Duration BOOT_SLACK = Duration.ofMinutes(1);
+    private static final Set<OpenOption> LOCK_FILE_OPTIONS =
+            System.getProperty("os.name", "").startsWith("Windows")
+                    ? Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                            ExtendedOpenOption.NOSHARE_DELETE)
+                    : Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE);
     private final Path directory;
     private final boolean persistent;
     private final PathProbe pathProbe;
@@ -144,8 +151,7 @@ public final class RootCoordinator {
         String key = hash(canonical.toString());
         Path lockPath = directory.resolve(key + ".lock");
         rejectUnexpected(lockPath, true);
-        FileChannel channel = FileChannel.open(lockPath, StandardOpenOption.CREATE,
-                StandardOpenOption.WRITE);
+        FileChannel channel = openLockFile(lockPath);
         FileLock lock;
         try {
             lock = channel.tryLock();
@@ -165,6 +171,27 @@ public final class RootCoordinator {
         } catch (IOException e) {
             lease.close();
             throw e;
+        }
+    }
+
+    /**
+     * Opens a root's lock file for locking. Windows gives the handle that creates a file the
+     * access it asks for, but reopening the file later follows the file's own permissions, which
+     * some folders leave without write access for the user who made it. Such a file is replaced
+     * while no one has it open: on Windows every lock handle refuses deletion, so a held lock is
+     * never replaced.
+     */
+    private static FileChannel openLockFile(Path lockPath) throws IOException {
+        try {
+            return FileChannel.open(lockPath, LOCK_FILE_OPTIONS);
+        } catch (AccessDeniedException denied) {
+            try {
+                Files.delete(lockPath);
+                return FileChannel.open(lockPath, LOCK_FILE_OPTIONS);
+            } catch (IOException | RuntimeException replacement) {
+                denied.addSuppressed(replacement);
+                throw denied;
+            }
         }
     }
 
