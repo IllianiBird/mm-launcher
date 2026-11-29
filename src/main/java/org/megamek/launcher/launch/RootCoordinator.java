@@ -70,11 +70,11 @@ public final class RootCoordinator {
     private static final Duration LOCK_LIMIT = Duration.ofSeconds(30);
     /** Clock corrections may move the boot time slightly. */
     private static final Duration BOOT_SLACK = Duration.ofMinutes(1);
-    private static final Set<OpenOption> LOCK_FILE_OPTIONS =
-            System.getProperty("os.name", "").startsWith("Windows")
-                    ? Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                            ExtendedOpenOption.NOSHARE_DELETE)
-                    : Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    private static final boolean WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
+    private static final Set<OpenOption> LOCK_FILE_OPTIONS = WINDOWS
+            ? Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                    ExtendedOpenOption.NOSHARE_DELETE)
+            : Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE);
     private final Path directory;
     private final boolean persistent;
     private final PathProbe pathProbe;
@@ -177,14 +177,15 @@ public final class RootCoordinator {
     /**
      * Opens a root's lock file for locking. Windows gives the handle that creates a file the
      * access it asks for, but reopening the file later follows the file's own permissions, which
-     * some folders leave without write access for the user who made it. Such a file is replaced
-     * while no one has it open: on Windows every lock handle refuses deletion, so a held lock is
-     * never replaced.
+     * some folders leave without write access for the user who made it. There such a file is
+     * replaced while no one has it open: every lock handle refuses deletion, so a held lock is
+     * never replaced. Other systems let a held lock be deleted, so they never replace one.
      */
     private static FileChannel openLockFile(Path lockPath) throws IOException {
         try {
             return FileChannel.open(lockPath, LOCK_FILE_OPTIONS);
         } catch (AccessDeniedException denied) {
+            if (!WINDOWS) throw denied;
             try {
                 Files.delete(lockPath);
                 return FileChannel.open(lockPath, LOCK_FILE_OPTIONS);
