@@ -58,6 +58,8 @@ import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 
 public final class InstallationInspector {
+    /** Folders below an installation where the applications write their own logs. */
+    public static final List<String> LOG_FOLDERS = List.of("logs", "data/logs");
     private static final int MAX_ENTRY = 1_048_576;
     private static final int STABLE_ATTEMPTS = 3;
     private static final long SETTLE_MILLIS = 1_000;

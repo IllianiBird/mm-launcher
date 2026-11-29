@@ -266,6 +266,10 @@ games and to its own JVM. This mitigates Java4Shell (an out-of-bounds write in t
 Base64 decode intrinsic) on Java runtimes before 21.0.13.1. The bundled runtime is fixed from
 Temurin 21.0.13.1 (`verifyBundledJava` refuses to package older toolchains); the flag remains for
 players' own Java runtimes. The flag is shared HotSpot code, so ARM runtimes accept it.
+Each launch from the window also passes `-XX:ErrorFile=<installation>/hs_err_launch_<id>.log`, after
+the player's Java arguments, so a crash log can be tied to that launch (see **\<game\> crashed**
+below). It is left out when the player's arguments already set `-XX:ErrorFile`, and **Copy launch
+commands** never includes it.
 The user directory is passed as `-Dmegamek.userDir`, which MegaMek 0.51.01 and later treat as
 a launcher-managed override of the User Directory preference.
 
@@ -295,11 +299,10 @@ temporary file, with a replace confirmation) and the primary **Open bug report f
 the repository's `bug_report.yml` form with environment fields prefilled and never sets `labels`.
 It points game problems to each program's own Help → Report a Bug and offers **Ask on Discord**.
 Error dialogs offer the same helper through a **Report this problem** link. A game that exits with
-an error after Java crashed inside it (an `hs_err_pid*.log` carrying that launch's
-`-Dmegamek.launcher.launch` tag, in its installation
-folder or else the temporary folder, or a Windows `0xC…` crash status) shows **\<game\> crashed**
+an error after Java crashed inside it (the crash log that launch named with `-XX:ErrorFile` exists
+in its installation folder, or a Windows `0xC…` crash status) shows **\<game\> crashed**
 instead of **Game exited with code N**: the exit code in hex with a plain meaning, the crash log
-and logs folder paths, and a **Report this problem** link to that game's prefilled bug form. The Game Java
+path and the game's logs folders that exist, and a **Report this problem** link to that game's prefilled bug form. The Game Java
 selector uses the same launcher styling. No Java download, installation,
 bundle, or generic Save settings action exists; Java acquisition remains deferred.
 

@@ -74,7 +74,6 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.text.NumberFormat;
-import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.List;
@@ -3913,11 +3912,10 @@ public final class LauncherFrame extends JFrame {
         SwingWorker<GameExit, Void> launchWorker = new SwingWorker<>() {
             @Override
             protected GameExit doInBackground() throws Exception {
-                Instant launchedAt = Instant.now();
                 String launchTag = GameCrash.newLaunchTag();
                 int code = services.launch(capturedRecord, capturedProduct, observer, launchTag);
                 return new GameExit(code, code == 0 ? null
-                        : services.gameCrash(capturedRecord, code, launchTag, launchedAt));
+                        : services.gameCrash(capturedRecord, code, launchTag));
             }
 
             @Override
@@ -5602,19 +5600,26 @@ public final class LauncherFrame extends JFrame {
     static LocalizedText gameCrashDetails(String game, GameCrash crash) {
         LocalizedText gap = LocalizedText.literal("\n\n");
         LocalizedText line = LocalizedText.literal("\n");
-        LocalizedText log = crash.crashLog() == null
-                ? LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashNoLog")
-                : LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashLog", crash.crashLog().toString());
-        return LocalizedText.concat(
+        List<LocalizedText> parts = new ArrayList<>(List.of(
                 LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashCause", game),
                 LocalizedText.literal(" "),
                 LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashNotLauncher"), gap,
                 gameCrashExitCode(crash), gap,
-                log, line,
-                LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashLogsFolder",
-                        crash.logsFolder().toString()), gap,
-                LocalizedText.of(BUNDLE, crash.crashLog() == null ? "LauncherFrame.gameCrashReport"
-                        : "LauncherFrame.gameCrashReportWithLog", game));
+                crash.crashLog() == null ? LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashNoLog")
+                        : LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashLog",
+                                crash.crashLog().toString())));
+        for (Path folder : crash.logsFolders()) {
+            parts.add(line);
+            parts.add(LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashLogsFolder", folder.toString()));
+        }
+        boolean log = crash.crashLog() != null;
+        boolean logs = !crash.logsFolders().isEmpty();
+        parts.add(gap);
+        parts.add(LocalizedText.of(BUNDLE, log && logs ? "LauncherFrame.gameCrashReportLogAndLogs"
+                : log ? "LauncherFrame.gameCrashReportLog"
+                : logs ? "LauncherFrame.gameCrashReportLogs"
+                : "LauncherFrame.gameCrashReport", game));
+        return LocalizedText.concat(parts.toArray(LocalizedText[]::new));
     }
 
     /** The crash in English for the game's bug form, naming the crash log but no folder paths. */

@@ -95,7 +95,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -816,8 +815,8 @@ public class LauncherServices {
     /**
      * Runs {@code product} until it exits, telling {@code observer} once it is on screen.
      *
-     * @param launchTag a tag from {@link GameCrash#newLaunchTag} for {@link #gameCrash} to find
-     *                  the game's crash log by, or {@code null} for none
+     * @param launchTag a tag from {@link GameCrash#newLaunchTag} that gives the launch its own
+     *                  crash log file for {@link #gameCrash} to check, or {@code null} for none
      */
     public int launch(InstallationRecord record, String product, LaunchObserver observer,
                       String launchTag)
@@ -829,17 +828,14 @@ public class LauncherServices {
     }
 
     /**
-     * The crash that ended a launch, or {@code null} for an ordinary exit or error. Reads only
-     * the installation and temporary folders, so it never fails the launch.
+     * The crash that ended a launch, or {@code null} for an ordinary exit or error. Only checks
+     * for the launch's crash log and the game's logs folders, so it never fails the launch.
      *
-     * @param launchTag  the tag the launch was given, or {@code null} if none
-     * @param launchedAt when the launch began, before {@link #launch} was called
+     * @param launchTag the tag the launch was given, or {@code null} if none
      */
-    public GameCrash gameCrash(InstallationRecord record, int exitCode, String launchTag,
-                               Instant launchedAt) {
+    public GameCrash gameCrash(InstallationRecord record, int exitCode, String launchTag) {
         try {
-            return GameCrash.detect(Path.of(record.canonicalRoot()), launchTag, exitCode,
-                    launchedAt);
+            return GameCrash.detect(Path.of(record.canonicalRoot()), launchTag, exitCode);
         } catch (RuntimeException unreadable) {
             return null;
         }

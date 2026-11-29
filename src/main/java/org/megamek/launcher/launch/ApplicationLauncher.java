@@ -142,14 +142,19 @@ public final class ApplicationLauncher {
                 .filter("1"::equals).isPresent();
     }
 
-    /** {@code command} with {@code launchTag}'s argument just before its class path. */
-    static List<String> withLaunchTag(List<String> command, String launchTag) {
+    /**
+     * {@code command} with the option that writes the crash log of the launch tagged
+     * {@code launchTag} into {@code root}, just before its class path. A command that already
+     * names a crash log file, through the player's own options, is left as it is.
+     */
+    static List<String> withCrashLog(List<String> command, Path root, String launchTag) {
         int classPath = command.size() - 3;
         if (classPath < 1 || !command.get(classPath).equals("-cp")) {
             throw new IllegalArgumentException("launch command does not end in -cp <path> <main class>");
         }
+        if (GameCrash.namesErrorFile(command)) return command;
         List<String> result = new ArrayList<>(command);
-        result.add(classPath, GameCrash.launchArgument(launchTag));
+        result.add(classPath, GameCrash.errorFileArgument(GameCrash.crashLogFile(root, launchTag)));
         return List.copyOf(result);
     }
 
@@ -181,8 +186,8 @@ public final class ApplicationLauncher {
      * Like {@link #launch(InstallationRecord, String, JavaRuntime.CurrentJava, LaunchOptions,
      * LaunchObserver)}, also giving the game {@code launchTag}.
      *
-     * @param launchTag a tag from {@link GameCrash#newLaunchTag} that Java copies into any crash
-     *                  log, or {@code null} for none
+     * @param launchTag a tag from {@link GameCrash#newLaunchTag} that names the file Java writes
+     *                  any crash log to, or {@code null} to leave Java's usual crash log
      */
     public int launch(InstallationRecord record, String product,
                       JavaRuntime.CurrentJava gameJava, LaunchOptions options,
@@ -193,7 +198,7 @@ public final class ApplicationLauncher {
             lease.requireNoPendingUpdate();
             List<String> command = command(record, product, gameJava, options);
             if (launchTag != null) {
-                command = withLaunchTag(command, launchTag);
+                command = withCrashLog(command, root, launchTag);
             }
             Path readyFile = signals != null && reportsReady(root, record, product)
                     ? signals.allocate() : null;

@@ -42,6 +42,7 @@ import org.megamek.launcher.channel.FollowChannel;
 import org.megamek.launcher.channel.QuickInstallOption;
 import org.megamek.launcher.channel.QuickInstallSnapshot;
 import org.megamek.launcher.channel.SuiteTestData;
+import org.megamek.launcher.launch.GameCrash;
 import org.megamek.launcher.launch.LaunchObserver;
 import org.megamek.launcher.launch.LaunchOptions;
 import org.megamek.launcher.launch.LaunchOptionsStore;
@@ -986,7 +987,10 @@ class SimpleHomeSwingTest {
                 "actual Swing controls require a display");
         FakeServices services = new FakeServices(temp.resolve("crash.json"));
         services.installed = true;
-        services.launchExitCode = 0xC000041D;
+        services.launchExitCode = 1;
+        services.writesCrashLog = true;
+        Path root = Path.of(services.first.canonicalRoot());
+        Path logs = Files.createDirectories(root.resolve("logs"));
         LauncherFrame frame = onEdt(() -> new LauncherFrame(services));
         try {
             SwingUtilities.invokeAndWait(frame::showWindow);
@@ -995,15 +999,15 @@ class SimpleHomeSwingTest {
             JDialog crashed = waitDialog(frame, "MekHQ crashed");
             String details = onEdt(() -> ((JTextArea) find(crashed, "errorDetails")).getText());
             assertTrue(details.contains("Java crashed inside MekHQ"), details);
-            assertTrue(details.contains("Exit code: 0xC000041D, a crash in a window callback"),
-                    details);
-            assertTrue(details.contains("Game logs folder: "
-                    + Path.of(services.first.canonicalRoot()).resolve("logs")), details);
+            assertTrue(details.contains("Exit code: 1\n"), details);
+            assertTrue(details.contains("Crash log: "
+                    + GameCrash.crashLogFile(root, services.launchTag)), details);
+            assertTrue(details.contains("Game logs folder: " + logs), details);
             JButton report = find(crashed, "reportErrorButton");
             assertEquals("Opens the MekHQ bug report form",
                     report.getAccessibleContext().getAccessibleDescription(),
                     "the report link leads to the game's tracker, not the launcher's");
-            assertNoShowingDialog(frame, "Game exited with code -1073740771");
+            assertNoShowingDialog(frame, "Game exited with code 1");
             SwingUtilities.invokeAndWait(crashed::dispose);
         } finally {
             dispose(frame);
@@ -2348,6 +2352,8 @@ class SimpleHomeSwingTest {
         /** When set, the launched game keeps running until the test counts it down. */
         private volatile CountDownLatch launchExit;
         private volatile int launchExitCode;
+        private volatile boolean writesCrashLog;
+        private volatile String launchTag;
         private volatile InstallationRecord previewedRecord;
         private volatile LaunchOptions previewedOverrides;
         private volatile String previewedProduct;
@@ -2710,6 +2716,12 @@ class SimpleHomeSwingTest {
             CountDownLatch exit = launchExit;
             if (exit != null && !exit.await(30, TimeUnit.SECONDS)) {
                 throw new IOException("The test never let the launched game exit");
+            }
+            this.launchTag = launchTag;
+            if (writesCrashLog) {
+                // Plays Java crashing: it writes the crash log the launch named.
+                Files.writeString(GameCrash.crashLogFile(Path.of(record.canonicalRoot()), launchTag),
+                        "# A fatal error has been detected by the Java Runtime Environment\n");
             }
             return launchExitCode;
         }

@@ -308,7 +308,7 @@ class OnboardingTest {
     }
 
     @Test
-    void launchGivesTheGameItsLaunchTagBeforeTheClassPath() throws Exception {
+    void launchNamesItsOwnCrashLogBeforeTheClassPath() throws Exception {
         Path root = suite("tagged", true, true);
         Path java = Files.writeString(Files.createDirectories(temp.resolve("tagged-jdk")).resolve("java.exe"), "fixture").toRealPath();
         InstallationRecord record = record(root);
@@ -324,14 +324,23 @@ class OnboardingTest {
 
         List<String> launched = runner.command;
         int classPath = launched.indexOf("-cp");
-        assertTrue(launched.subList(0, classPath).contains(GameCrash.launchArgument(tag)),
-                "Java copies its arguments, not the game's, into a crash log");
+        assertTrue(launched.subList(0, classPath).contains(GameCrash.errorFileArgument(
+                        GameCrash.crashLogFile(Path.of(record.canonicalRoot()), tag))),
+                "Java options go before the class path, after the player's own");
         assertTrue(launched.subList(0, classPath).stream()
                 .anyMatch(value -> value.contains(LaunchSignals.READY_FILE_PROPERTY)));
         assertEquals("megamek.MegaMek", launched.getLast());
         assertFalse(launcher.command(record, "megamek", gameJava).stream()
-                        .anyMatch(value -> value.contains("megamek.launcher.launch")),
-                "copied launch commands never carry a launch's tag");
+                        .anyMatch(value -> value.startsWith("-XX:ErrorFile=")),
+                "copied launch commands never carry a launch's crash log");
+
+        LaunchOptions own = new LaunchOptions(null, null, null, null,
+                "-XX:ErrorFile=C:/crashes/mine.log", null).over(LaunchOptions.builtIn());
+        assertEquals(0, launcher.launch(record, "megamek", gameJava, own,
+                runner.ready::countDown, GameCrash.newLaunchTag()));
+        assertEquals(List.of("-XX:ErrorFile=C:/crashes/mine.log"), runner.command.stream()
+                        .filter(value -> value.startsWith("-XX:ErrorFile=")).toList(),
+                "a crash log file the player chose is left alone");
     }
 
     @Test
