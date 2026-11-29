@@ -48,6 +48,7 @@ import org.megamek.launcher.internationalization.I18n;
 import org.megamek.launcher.internationalization.LocalizedIOException;
 import org.megamek.launcher.internationalization.LocalizedText;
 import org.megamek.launcher.launch.ApplicationLauncher;
+import org.megamek.launcher.launch.GameCrash;
 import org.megamek.launcher.launch.JavaRuntime;
 import org.megamek.launcher.launch.LaunchObserver;
 import org.megamek.launcher.launch.LaunchOptions;
@@ -808,10 +809,36 @@ public class LauncherServices {
     /** Runs {@code product} until it exits, telling {@code observer} once it is on screen. */
     public int launch(InstallationRecord record, String product, LaunchObserver observer)
             throws IOException, InterruptedException {
+        return launch(record, product, observer, null);
+    }
+
+    /**
+     * Runs {@code product} until it exits, telling {@code observer} once it is on screen.
+     *
+     * @param launchTag a tag from {@link GameCrash#newLaunchTag} that gives the launch its own
+     *                  crash log file for {@link #gameCrash} to check, or {@code null} for none
+     */
+    public int launch(InstallationRecord record, String product, LaunchObserver observer,
+                      String launchTag)
+            throws IOException, InterruptedException {
         InstallationRecord current = requireCurrentLaunchRecord(record);
         JavaRuntime.CurrentJava java = configuredGameJava(current);
         return applicationLauncher.launch(current, product, java,
-                launchOptions.read().effective(current.id()), observer);
+                launchOptions.read().effective(current.id()), observer, launchTag);
+    }
+
+    /**
+     * The crash that ended a launch, or {@code null} for an ordinary exit or error. Only checks
+     * for the launch's crash log and the game's logs folders, so it never fails the launch.
+     *
+     * @param launchTag the tag the launch was given, or {@code null} if none
+     */
+    public GameCrash gameCrash(InstallationRecord record, int exitCode, String launchTag) {
+        try {
+            return GameCrash.detect(Path.of(record.canonicalRoot()), launchTag, exitCode);
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
     }
 
     public LaunchOptionsStore.Document launchOptions() throws IOException {

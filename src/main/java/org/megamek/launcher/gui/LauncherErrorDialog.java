@@ -70,7 +70,7 @@ final class LauncherErrorDialog extends JDialog {
 
     private LauncherErrorDialog(Window owner, String title, String details, String loggingStatus,
                                 GuiScale scale, Runnable copyAction, Runnable viewLogsAction,
-                                Runnable reportAction) {
+                                Runnable reportAction, String reportDescription) {
         super(owner, title, ModalityType.MODELESS);
         setName("launcherErrorDialog");
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
@@ -127,8 +127,7 @@ final class LauncherErrorDialog extends JDialog {
                 false, scale, FirstLaunchButton.Size.SMALL);
         logs.addActionListener(event -> viewLogsAction.run());
         JButton report = new LauncherLink(I18n.getTextAt(BUNDLE, "LauncherErrorDialog.report"), "reportErrorButton", scale);
-        report.getAccessibleContext().setAccessibleDescription(
-                I18n.getTextAt(BUNDLE, "LauncherErrorDialog.reportDescription"));
+        report.getAccessibleContext().setAccessibleDescription(reportDescription);
         report.addActionListener(event -> reportAction.run());
         JButton close = new FirstLaunchButton(I18n.getTextAt(BUNDLE, "LauncherErrorDialog.close"), "closeErrorDialogButton",
                 true, scale, FirstLaunchButton.Size.SMALL);
@@ -165,11 +164,20 @@ final class LauncherErrorDialog extends JDialog {
     static LauncherErrorDialog show(Window owner, String title, String details,
                                     String loggingStatus, GuiScale scale, Runnable copyAction,
                                     Runnable viewLogsAction, Runnable reportAction) {
+        return show(owner, title, details, loggingStatus, scale, copyAction, viewLogsAction,
+                reportAction, I18n.getTextAt(BUNDLE, "LauncherErrorDialog.reportDescription"));
+    }
+
+    /** As {@link #show}, with {@code reportDescription} saying where the report link leads. */
+    static LauncherErrorDialog show(Window owner, String title, String details,
+                                    String loggingStatus, GuiScale scale, Runnable copyAction,
+                                    Runnable viewLogsAction, Runnable reportAction,
+                                    String reportDescription) {
         Objects.requireNonNull(copyAction, "copyAction");
         Objects.requireNonNull(viewLogsAction, "viewLogsAction");
         Objects.requireNonNull(reportAction, "reportAction");
         LauncherErrorDialog dialog = new LauncherErrorDialog(owner, title, details, loggingStatus,
-                scale, copyAction, viewLogsAction, reportAction);
+                scale, copyAction, viewLogsAction, reportAction, reportDescription);
         dialog.setVisible(true);
         return dialog;
     }

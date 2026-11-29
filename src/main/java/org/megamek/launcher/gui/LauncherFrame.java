@@ -42,6 +42,7 @@ import org.megamek.launcher.gui.AutomaticInstallationChecks.InstallationCheck;
 import org.megamek.launcher.internationalization.I18n;
 import org.megamek.launcher.internationalization.LocalizedIOException;
 import org.megamek.launcher.internationalization.LocalizedText;
+import org.megamek.launcher.launch.GameCrash;
 import org.megamek.launcher.launch.LaunchObserver;
 import org.megamek.launcher.launch.LaunchOptions;
 import org.megamek.launcher.launch.LaunchOptionsStore;
@@ -3908,10 +3909,13 @@ public final class LauncherFrame extends JFrame {
         // is on screen (or could not say so), then gets out of its way.
         LaunchObserver observer = () -> SwingUtilities.invokeLater(() -> applicationReady(launch));
         curtain.closeForLaunch(displayProduct(capturedProduct));
-        SwingWorker<Integer, Void> launchWorker = new SwingWorker<>() {
+        SwingWorker<GameExit, Void> launchWorker = new SwingWorker<>() {
             @Override
-            protected Integer doInBackground() throws Exception {
-                return services.launch(capturedRecord, capturedProduct, observer);
+            protected GameExit doInBackground() throws Exception {
+                String launchTag = GameCrash.newLaunchTag();
+                int code = services.launch(capturedRecord, capturedProduct, observer, launchTag);
+                return new GameExit(code, code == 0 ? null
+                        : services.gameCrash(capturedRecord, code, launchTag));
             }
 
             @Override
@@ -3919,7 +3923,7 @@ public final class LauncherFrame extends JFrame {
                 if (!gate.isBusy()) setActionsEnabled(true);
                 settledLaunch = Math.max(settledLaunch, launch);
                 boolean current = launch == launchGeneration;
-                Integer exit = null;
+                GameExit exit = null;
                 Throwable problem = null;
                 try {
                     exit = get();
@@ -3930,7 +3934,7 @@ public final class LauncherFrame extends JFrame {
                     problem = error;
                 }
                 if (!isDisplayable()) return;
-                if (problem == null && exit != null && exit == 0) {
+                if (problem == null && exit != null && exit.code() == 0) {
                     reloadAfterSuccessfulGameExit(capturedProduct);
                     // A minimised window opens from the line when the player brings it back.
                     if (current && (getExtendedState() & JFrame.ICONIFIED) == 0) curtain.reveal();
@@ -3948,8 +3952,13 @@ public final class LauncherFrame extends JFrame {
                 if (problem != null) {
                     showError(LocalizedText.of(BUNDLE, "LauncherFrame.launchingFailed",
                                     displayProduct(capturedProduct)), problem);
+                } else if (exit != null && exit.crash() != null) {
+                    showGameCrash(capturedRecord, capturedProduct, exit.crash());
+                    status.setText(I18n.getFormattedTextAt(BUNDLE,
+                            "LauncherFrame.gameCrashedDetailsShown", displayProduct(capturedProduct)));
+                    return;
                 } else {
-                    int code = exit == null ? -1 : exit;
+                    int code = exit == null ? -1 : exit.code();
                     showError(LocalizedText.of(BUNDLE, "LauncherFrame.gameExitedWithCode",
                                     String.valueOf(code)),
                             new IOException("The selected program returned nonzero "
@@ -5552,6 +5561,95 @@ public final class LauncherFrame extends JFrame {
         if (record) {
             recordErrorAsync(title.english(), error, errorDialog::updateLoggingStatus);
         }
+    }
+
+    /** How a launch ended: the exit code, and the crash behind it if Java crashed in the game. */
+    private record GameExit(int code, GameCrash crash) {}
+
+    /**
+     * Shows that Java crashed inside {@code product}. Its report link opens that game's bug form,
+     * since the crash is the game's to fix, not the launcher's. The details show the real crash
+     * log and logs folder paths, so the player can find the files to attach; copying them and the
+     * diagnostics record are sanitized as usual.
+     */
+    private void showGameCrash(InstallationRecord record, String product, GameCrash crash) {
+        String game = displayProduct(product);
+        LocalizedText title = LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashed", game);
+        LocalizedText details = gameCrashDetails(game, crash);
+        String shown = details.text();
+        String loggingStatus = I18n.getTextAt(BUNDLE, "LauncherFrame.savingLocalDiagnostics");
+        OfficialRepository repository = OfficialRepository.forProduct(product);
+        LauncherErrorDialog dialog;
+        if (repository == null) {
+            dialog = LauncherErrorDialog.show(this, title.text(), shown, loggingStatus, guiScale,
+                    () -> copySanitized(shown), this::showOperationLogs, this::showBugReport);
+        } else {
+            String summary = gameCrashSummary(game, crash);
+            dialog = LauncherErrorDialog.show(this, title.text(), shown, loggingStatus, guiScale,
+                    () -> copySanitized(shown), this::showOperationLogs,
+                    () -> openWebsite(BugReport.gameIssueForm(repository.slug(),
+                                    knownInstallationVersion(record), services.bugReportEnvironment(),
+                                    summary),
+                            I18n.getFormattedTextAt(BUNDLE, "LauncherFrame.theGameBugReportForm", game)),
+                    I18n.getFormattedTextAt(BUNDLE, "LauncherFrame.gameCrashReportDescription", game));
+        }
+        recordErrorAsync(title.english(), new IOException(details.english()),
+                dialog::updateLoggingStatus);
+    }
+
+    static LocalizedText gameCrashDetails(String game, GameCrash crash) {
+        LocalizedText gap = LocalizedText.literal("\n\n");
+        LocalizedText line = LocalizedText.literal("\n");
+        List<LocalizedText> parts = new ArrayList<>(List.of(
+                LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashCause", game),
+                LocalizedText.literal(" "),
+                LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashNotLauncher"), gap,
+                gameCrashExitCode(crash), gap,
+                crash.crashLog() == null ? LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashNoLog")
+                        : LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashLog",
+                                crash.crashLog().toString())));
+        for (Path folder : crash.logsFolders()) {
+            parts.add(line);
+            parts.add(LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashLogsFolder", folder.toString()));
+        }
+        boolean log = crash.crashLog() != null;
+        boolean logs = !crash.logsFolders().isEmpty();
+        parts.add(gap);
+        parts.add(LocalizedText.of(BUNDLE, log && logs ? "LauncherFrame.gameCrashReportLogAndLogs"
+                : log ? "LauncherFrame.gameCrashReportLog"
+                : logs ? "LauncherFrame.gameCrashReportLogs"
+                : "LauncherFrame.gameCrashReport", game));
+        return LocalizedText.concat(parts.toArray(LocalizedText[]::new));
+    }
+
+    /** The crash in English for the game's bug form, naming the crash log but no folder paths. */
+    static String gameCrashSummary(String game, GameCrash crash) {
+        LocalizedText line = LocalizedText.literal("\n");
+        LocalizedText log = crash.crashLog() == null
+                ? LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashNoLog")
+                : LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashLog",
+                        String.valueOf(crash.crashLog().getFileName()));
+        return LocalizedText.concat(LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashCause", game),
+                line, gameCrashExitCode(crash), line, log).english();
+    }
+
+    private static LocalizedText gameCrashExitCode(GameCrash crash) {
+        GameCrash.Meaning meaning = crash.meaning();
+        if (meaning == null) {
+            return LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashExitCode", crash.exitCodeText());
+        }
+        String key = switch (meaning) {
+            case ACCESS_VIOLATION -> "LauncherFrame.crashStatusAccessViolation";
+            case WINDOW_CALLBACK -> "LauncherFrame.crashStatusWindowCallback";
+            case STACK_OVERFLOW -> "LauncherFrame.crashStatusStackOverflow";
+            case SECURITY_CHECK -> "LauncherFrame.crashStatusSecurityCheck";
+            case HEAP_CORRUPTION -> "LauncherFrame.crashStatusHeapCorruption";
+            case ILLEGAL_INSTRUCTION -> "LauncherFrame.crashStatusIllegalInstruction";
+            case OUT_OF_MEMORY -> "LauncherFrame.crashStatusOutOfMemory";
+            case OTHER -> "LauncherFrame.crashStatusOther";
+        };
+        return LocalizedText.of(BUNDLE, "LauncherFrame.gameCrashExitStatus", crash.exitCodeText(),
+                LocalizedText.of(BUNDLE, key));
     }
 
     private void recordErrorAsync(String title, Throwable error, Consumer<String> result) {

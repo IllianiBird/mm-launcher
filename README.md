@@ -460,6 +460,16 @@ the left-aligned change action, and **View logs** opens a styled local viewer.
 **Report a bug** (Settings → Diagnostics, the Home community links, and **Report this problem** in
 error dialogs) opens a helper that saves a sanitized diagnostics ZIP and opens this repository's
 bug report form with the launcher version, install type, operating system, and Java filled in.
+Each game launch tells Java, through `-XX:ErrorFile`, to write any crash log to a file of its own in
+the installation folder (`hs_err_launch_<id>.log`). When a game exits with an error and that file
+exists, or the exit code is a Windows crash status (`0xC…`), the launcher shows
+**\<game\> crashed** instead. Nothing else is searched or read, so another running copy or another
+Java program is never blamed on the launch. A player's own `-XX:ErrorFile` option is left alone.
+The dialog says Java crashed inside the game, gives the exit
+code in hex with its plain meaning, the crash log path, and the game's logs folders that exist
+(`logs`, `data/logs`), and its
+**Report this problem** link opens that game's bug report form. Other error exits, such as exit
+code 1 with no crash log or -1 from a forced end, keep the **Game exited with code N** error.
 Settings displays the effective runtime whether it is automatic or explicitly selected. The
 selector uses the same map-style controls. No JRE is
 downloaded or installed by the application; installed/native launcher

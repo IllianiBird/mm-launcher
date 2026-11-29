@@ -98,7 +98,7 @@ public final class UninstallService {
     /** Runtime caches the applications rebuild from package data on the next start. */
     public static final List<String> REGENERABLE_CACHES = List.of("data/mekfiles/units.cache");
     /** Folders where the applications write their own logs; removed only on explicit request. */
-    public static final List<String> LOG_FOLDERS = List.of("logs", "data/logs");
+    public static final List<String> LOG_FOLDERS = InstallationInspector.LOG_FOLDERS;
     private static final int MAX_LOG_FILES = 10_000;
     private static final String JOURNAL_ROOT = "uninstall-v1";
     private static final String REMOVAL_ROOT = "registration-removal-v1";
