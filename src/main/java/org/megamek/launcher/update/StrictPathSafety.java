@@ -40,6 +40,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 
 /** Shared boundary check which rejects links/special objects in every existing path component. */
 public final class StrictPathSafety {
@@ -51,20 +54,21 @@ public final class StrictPathSafety {
      * the tree refuses the whole delete before anything is removed, so a refused cleanup leaves
      * the tree (and any ownership marker in it) intact, and nothing outside it is touched. Windows
      * reports a junction as a directory, so a plain {@code Files.walk} would empty its target.
+     *
+     * <p>Entries are deleted in reverse name order, children before their folder. Callers rely
+     * on that order: an update transaction's {@code staged} and {@code rollback} folders go
+     * before its {@code journal.json}, so an interrupted cleanup still leaves a recoverable
+     * journal.
      */
     public static void deleteOwnedTree(Path root, String refusal) throws IOException {
         if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
-        walkOwnedTree(root, refusal, false);
-        walkOwnedTree(root, refusal, true);
-    }
-
-    private static void walkOwnedTree(Path root, String refusal, boolean delete)
-            throws IOException {
+        List<Path> entries = new ArrayList<>();
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attrs)
                     throws IOException {
                 refuseSpecial(directory, attrs, refusal);
+                entries.add(directory);
                 return FileVisitResult.CONTINUE;
             }
 
@@ -72,7 +76,7 @@ public final class StrictPathSafety {
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
                     throws IOException {
                 refuseSpecial(file, attrs, refusal);
-                if (delete) Files.delete(file);
+                entries.add(file);
                 return FileVisitResult.CONTINUE;
             }
 
@@ -80,10 +84,15 @@ public final class StrictPathSafety {
             public FileVisitResult postVisitDirectory(Path directory, IOException failure)
                     throws IOException {
                 if (failure != null) throw failure;
-                if (delete) Files.delete(directory);
                 return FileVisitResult.CONTINUE;
             }
         });
+        entries.sort(Comparator.reverseOrder());
+        for (Path path : entries) {
+            refuseSpecial(path, Files.readAttributes(path, BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS), refusal);
+            Files.delete(path);
+        }
     }
 
     private static void refuseSpecial(Path path, BasicFileAttributes attrs, String refusal)

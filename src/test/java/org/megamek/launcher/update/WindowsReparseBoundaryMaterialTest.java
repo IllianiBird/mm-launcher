@@ -170,6 +170,26 @@ class WindowsReparseBoundaryMaterialTest {
         }
     }
 
+    @Test
+    void interruptedCleanupKeepsTheTransactionJournal() throws Exception {
+        Path transaction = Files.createDirectory(temp.resolve("transaction"));
+        Files.writeString(transaction.resolve("journal.json"), "{}");
+        Path stagedFile = Files.createDirectories(transaction.resolve("staged/lib"))
+                .resolve("held.jar");
+        Files.writeString(stagedFile, "held");
+        Files.createDirectories(transaction.resolve("rollback/lib"));
+
+        try (var held = new java.io.FileInputStream(stagedFile.toFile())) {
+            assertThrows(IOException.class,
+                    () -> StrictPathSafety.deleteOwnedTree(transaction, "refusing: "));
+        }
+
+        assertTrue(Files.exists(transaction.resolve("journal.json")),
+                "the journal is deleted only after staged and rollback");
+        StrictPathSafety.deleteOwnedTree(transaction, "refusing: ");
+        assertFalse(Files.exists(transaction));
+    }
+
     private static Path junction(Path link, Path target) throws Exception {
         Process process = new ProcessBuilder(System.getenv("ComSpec"), "/d", "/c", "mklink",
                 "/J", link.toString(), target.toString()).redirectErrorStream(true).start();
