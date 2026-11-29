@@ -55,7 +55,6 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.UUID;
@@ -269,7 +268,7 @@ public final class VerifiedPackageFetcher {
         // Apply never uses the inspection copy, so free its space before unpacking again. A
         // failure here is left for the workspace's own cleanup to report.
         try {
-            deleteOwnedTree(workspace.extracted);
+            workspace.discardInspectionCopy();
         } catch (IOException retained) {
             progress.println("Inspection copy kept until cleanup: " + retained.getMessage());
         }
@@ -392,17 +391,7 @@ public final class VerifiedPackageFetcher {
     }
 
     static void deleteOwnedTree(Path root) throws IOException {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
-        try (var walk = Files.walk(root)) {
-            for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
-                BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class,
-                        LinkOption.NOFOLLOW_LINKS);
-                if (attrs.isSymbolicLink() || attrs.isOther()) {
-                    throw new IOException("refusing cleanup of unexpected staging link/type: " + path);
-                }
-                Files.delete(path);
-            }
-        }
+        StrictPathSafety.deleteOwnedTree(root, "refusing cleanup of unexpected staging link/type: ");
     }
 
     private static MessageDigest sha256() {
@@ -539,6 +528,12 @@ public final class VerifiedPackageFetcher {
             if (count != asset.size() || !actual.equals(resolvedDigest.hex())) {
                 throw new IOException("retained package no longer matches consented size/SHA-256");
             }
+        }
+
+        /** Deletes the whole inspection folder, starting from the staging folder this owns. */
+        private void discardInspectionCopy() throws IOException {
+            requireRealDirectory(staging);
+            deleteOwnedTree(staging.resolve("expanded"));
         }
 
         @Override

@@ -318,6 +318,37 @@ class OperationCancellationTest {
         }
     }
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    void inspectionCopyReplacedByAJunctionLeavesItsTargetAlone() throws Exception {
+        byte[] archive = packageArchive();
+        Path outside = Files.createDirectory(temp.resolve("replaced-target"));
+        Files.writeString(outside.resolve("marker"), "untouched");
+        VerifiedPackageFetcher fetcher = new VerifiedPackageFetcher(new CachingReleaseTransport(
+                new QueueTransport(response(metadata(archive)), binary(archive),
+                        response(metadata(archive))), null));
+        VerifiedPackageFetcher.Workspace workspace = fetcher.fetch(OfficialRepository.MEGAMEK,
+                "v2", temp, ".replaced-", quiet());
+        Path expanded = workspace.staging().resolve("expanded");
+        VerifiedPackageFetcher.deleteOwnedTree(expanded);
+        Process mklink = new ProcessBuilder(System.getenv("ComSpec"), "/d", "/c", "mklink", "/J",
+                expanded.toString(), outside.toString()).redirectErrorStream(true).start();
+        assertEquals(0, mklink.waitFor(),
+                new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        try {
+            Path applied = fetcher.revalidateAndExtract(OfficialRepository.MEGAMEK, "v2",
+                    workspace, null, quiet());
+
+            assertTrue(Files.isRegularFile(applied.resolve("MegaMek.jar")));
+            assertEquals("untouched", Files.readString(outside.resolve("marker")));
+            assertThrows(IOException.class, workspace::close,
+                    "cleanup still reports the replaced folder");
+            assertEquals("untouched", Files.readString(outside.resolve("marker")));
+        } finally {
+            Files.deleteIfExists(expanded);
+        }
+    }
+
     private static byte[] packageArchive() throws Exception {
         Map<String, byte[]> files = new LinkedHashMap<>();
         files.put("MegaMek.jar", jar());

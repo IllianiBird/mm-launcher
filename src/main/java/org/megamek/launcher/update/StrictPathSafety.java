@@ -34,14 +34,54 @@
 package org.megamek.launcher.update;
 
 import java.io.IOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 
 /** Shared boundary check which rejects links/special objects in every existing path component. */
 public final class StrictPathSafety {
     private StrictPathSafety() {
+    }
+
+    /**
+     * Deletes a tree the launcher created. A link, junction, or other special entry stops the
+     * delete before it is entered, so nothing outside the tree is touched. Windows reports a
+     * junction as a directory, so a plain {@code Files.walk} would empty its target first.
+     */
+    public static void deleteOwnedTree(Path root, String refusal) throws IOException {
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attrs)
+                    throws IOException {
+                refuseSpecial(directory, attrs, refusal);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
+                    throws IOException {
+                refuseSpecial(file, attrs, refusal);
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path directory, IOException failure)
+                    throws IOException {
+                if (failure != null) throw failure;
+                Files.delete(directory);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    private static void refuseSpecial(Path path, BasicFileAttributes attrs, String refusal)
+            throws IOException {
+        if (attrs.isSymbolicLink() || attrs.isOther()) throw new IOException(refusal + path);
     }
 
     /**

@@ -147,6 +147,27 @@ class WindowsReparseBoundaryMaterialTest {
         }
     }
 
+    @Test
+    void cleanupStopsAtAJunctionWithoutEmptyingItsTarget() throws Exception {
+        Path outside = Files.createDirectory(temp.resolve("cleanup-target"));
+        Files.writeString(outside.resolve("marker"), "untouched");
+        Path owned = Files.createDirectory(temp.resolve("owned"));
+        Files.writeString(owned.resolve("file"), "owned");
+        Path inside = junction(owned.resolve("inside"), outside);
+        Path whole = junction(temp.resolve("owned-root-link"), outside);
+        try {
+            assertThrows(IOException.class,
+                    () -> StrictPathSafety.deleteOwnedTree(owned, "refusing: "));
+            assertThrows(IOException.class,
+                    () -> StrictPathSafety.deleteOwnedTree(whole, "refusing: "));
+
+            assertEquals("untouched", Files.readString(outside.resolve("marker")));
+        } finally {
+            Files.deleteIfExists(inside);
+            Files.deleteIfExists(whole);
+        }
+    }
+
     private static Path junction(Path link, Path target) throws Exception {
         Process process = new ProcessBuilder(System.getenv("ComSpec"), "/d", "/c", "mklink",
                 "/J", link.toString(), target.toString()).redirectErrorStream(true).start();
