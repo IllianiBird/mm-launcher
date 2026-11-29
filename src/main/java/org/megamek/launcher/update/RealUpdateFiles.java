@@ -51,7 +51,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Comparator;
 import java.util.HexFormat;
 
 /** Narrow real-update filesystem primitives; no sandbox marker or acknowledgement is bypassed. */
@@ -151,17 +150,7 @@ final class RealUpdateFiles {
     }
 
     static void deleteOwnedTree(Path root) throws IOException {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
-        try (var walk = Files.walk(root)) {
-            for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
-                BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class,
-                        LinkOption.NOFOLLOW_LINKS);
-                if (attrs.isSymbolicLink() || attrs.isOther()) {
-                    throw new IOException("refusing cleanup through unexpected update link: " + path);
-                }
-                Files.delete(path);
-            }
-        }
+        StrictPathSafety.deleteOwnedTree(root, "refusing cleanup through unexpected update link: ");
     }
 
     static boolean emptyDirectory(Path path) throws IOException {

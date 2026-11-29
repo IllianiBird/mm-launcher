@@ -34,14 +34,67 @@
 package org.megamek.launcher.update;
 
 import java.io.IOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 
 /** Shared boundary check which rejects links/special objects in every existing path component. */
 public final class StrictPathSafety {
     private StrictPathSafety() {
+    }
+
+    /**
+     * Deletes a tree the launcher created. A link, junction, or other special entry anywhere in
+     * the tree refuses the whole delete before anything is removed, so a refused cleanup leaves
+     * the tree (and any ownership marker in it) intact, and nothing outside it is touched. Windows
+     * reports a junction as a directory, so a plain {@code Files.walk} would empty its target.
+     *
+     * <p>Entries are deleted in reverse name order, children before their folder, as before.
+     */
+    public static void deleteOwnedTree(Path root, String refusal) throws IOException {
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
+        List<Path> entries = new ArrayList<>();
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attrs)
+                    throws IOException {
+                refuseSpecial(directory, attrs, refusal);
+                entries.add(directory);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
+                    throws IOException {
+                refuseSpecial(file, attrs, refusal);
+                entries.add(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path directory, IOException failure)
+                    throws IOException {
+                if (failure != null) throw failure;
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        entries.sort(Comparator.reverseOrder());
+        for (Path path : entries) {
+            refuseSpecial(path, Files.readAttributes(path, BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS), refusal);
+            Files.delete(path);
+        }
+    }
+
+    private static void refuseSpecial(Path path, BasicFileAttributes attrs, String refusal)
+            throws IOException {
+        if (attrs.isSymbolicLink() || attrs.isOther()) throw new IOException(refusal + path);
     }
 
     /**

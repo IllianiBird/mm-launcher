@@ -147,6 +147,49 @@ class WindowsReparseBoundaryMaterialTest {
         }
     }
 
+    @Test
+    void cleanupStopsAtAJunctionWithoutEmptyingItsTarget() throws Exception {
+        Path outside = Files.createDirectory(temp.resolve("cleanup-target"));
+        Files.writeString(outside.resolve("marker"), "untouched");
+        Path owned = Files.createDirectory(temp.resolve("owned"));
+        Files.writeString(owned.resolve("file"), "owned");
+        Path inside = junction(owned.resolve("inside"), outside);
+        Path whole = junction(temp.resolve("owned-root-link"), outside);
+        try {
+            assertThrows(IOException.class,
+                    () -> StrictPathSafety.deleteOwnedTree(owned, "refusing: "));
+            assertThrows(IOException.class,
+                    () -> StrictPathSafety.deleteOwnedTree(whole, "refusing: "));
+
+            assertEquals("untouched", Files.readString(outside.resolve("marker")));
+            assertEquals("owned", Files.readString(owned.resolve("file")),
+                    "a refused cleanup removes nothing, including ownership markers");
+        } finally {
+            Files.deleteIfExists(inside);
+            Files.deleteIfExists(whole);
+        }
+    }
+
+    @Test
+    void interruptedCleanupKeepsTheTransactionJournal() throws Exception {
+        Path transaction = Files.createDirectory(temp.resolve("transaction"));
+        Files.writeString(transaction.resolve("journal.json"), "{}");
+        Path stagedFile = Files.createDirectories(transaction.resolve("staged/lib"))
+                .resolve("held.jar");
+        Files.writeString(stagedFile, "held");
+        Files.createDirectories(transaction.resolve("rollback/lib"));
+
+        try (var held = new java.io.FileInputStream(stagedFile.toFile())) {
+            assertThrows(IOException.class,
+                    () -> StrictPathSafety.deleteOwnedTree(transaction, "refusing: "));
+        }
+
+        assertTrue(Files.exists(transaction.resolve("journal.json")),
+                "the journal is deleted only after staged and rollback");
+        StrictPathSafety.deleteOwnedTree(transaction, "refusing: ");
+        assertFalse(Files.exists(transaction));
+    }
+
     private static Path junction(Path link, Path target) throws Exception {
         Process process = new ProcessBuilder(System.getenv("ComSpec"), "/d", "/c", "mklink",
                 "/J", link.toString(), target.toString()).redirectErrorStream(true).start();

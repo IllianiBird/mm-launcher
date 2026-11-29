@@ -42,6 +42,7 @@ import org.megamek.launcher.operation.OperationProgress;
 import org.megamek.launcher.operation.OperationProgressListener;
 import org.megamek.launcher.operation.OperationType;
 import org.megamek.launcher.operation.ProgressUnit;
+import org.megamek.launcher.release.NotEnoughSpaceException;
 import org.megamek.launcher.update.ImportedCopyAdoptionService;
 
 import javax.swing.AbstractAction;
@@ -334,6 +335,14 @@ final class OperationProgressDialog extends JDialog implements OperationProgress
         failure = problem;
         boolean simpleAdoptionResolution =
                 problem instanceof ImportedCopyAdoptionService.CandidateResolutionException;
+        NotEnoughSpaceException noSpace = notEnoughSpace(problem);
+        if (noSpace != null) {
+            setHeading(I18n.getTextAt(BUNDLE, "OperationProgressDialog.notEnoughSpace"));
+            setExpectedFailureSummary(I18n.getFormattedTextAt(BUNDLE,
+                    "OperationProgressDialog.notEnoughSpaceDetail",
+                    humanSize(noSpace.shortfall(), java.math.RoundingMode.CEILING),
+                    escapeHtml(noSpace.location())));
+        }
         failureShown = true;
         finished = true;
         pending.set(null);
@@ -361,10 +370,17 @@ final class OperationProgressDialog extends JDialog implements OperationProgress
             loggingWarning.setVisible(true);
         }
         for (JButton button : contextualActions) {
-            button.setVisible(button.isEnabled());
+            button.setVisible(noSpace == null && button.isEnabled());
         }
         viewDetails.setVisible(!expectedFailure && !simpleAdoptionResolution);
         showResultFooter();
+    }
+
+    private static NotEnoughSpaceException notEnoughSpace(Throwable problem) {
+        for (Throwable cause = problem; cause != null; cause = cause.getCause()) {
+            if (cause instanceof NotEnoughSpaceException noSpace) return noSpace;
+        }
+        return null;
     }
 
     void showCancelled() {
@@ -637,6 +653,11 @@ final class OperationProgressDialog extends JDialog implements OperationProgress
     }
 
     static String humanSize(long bytes) {
+        return humanSize(bytes, java.math.RoundingMode.HALF_EVEN);
+    }
+
+    /** Space still to free rounds up, so freeing the shown amount is always enough. */
+    static String humanSize(long bytes, java.math.RoundingMode rounding) {
         if (bytes < 1_000) {
             return NumberFormat.getIntegerInstance().format(Math.max(0, bytes)) + " B";
         }
@@ -650,7 +671,12 @@ final class OperationProgressDialog extends JDialog implements OperationProgress
         NumberFormat format = NumberFormat.getNumberInstance();
         format.setMaximumFractionDigits(value < 10 ? 1 : 0);
         format.setMinimumFractionDigits(0);
+        format.setRoundingMode(rounding);
         return format.format(value) + " " + units[unit];
+    }
+
+    private static String escapeHtml(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private String safeEventDetail(String supplied) {

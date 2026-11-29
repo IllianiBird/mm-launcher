@@ -208,8 +208,8 @@ public final class UpdatePreviewService {
                                      VerifiedPackageFetcher.ExpectedAsset expected,
                                      OperationContext context)
             throws IOException, InterruptedException, ManifestException {
-        PreparedMaterial material = prepareMaterial(registryPath, record, current, root, targetTag,
-                progress, expected, context);
+        PreparedMaterial material = prepareMaterial(registryPath, data, record, current, root,
+                targetTag, progress, expected, context);
         try (VerifiedPackageFetcher.Workspace workspace = material.workspace()) {
             return material.preview();
         } finally {
@@ -257,8 +257,8 @@ public final class UpdatePreviewService {
                 throw new IOException("selected update source changed after download consent");
             }
             PreparedMaterial material = prepareMaterial(
-                    registryPath, currentRecord, current, root, targetTag, progress, expected,
-                    context);
+                    registryPath, data, currentRecord, current, root, targetTag, progress,
+                    expected, context);
             OwnershipReceipt trustedReceipt = copyReceipt(receipt);
             CurrentUpdateState trustedCurrent = copyCurrent(current);
             OwnershipPolicy.Build trustedTarget = copyBuild(material.target());
@@ -274,14 +274,16 @@ public final class UpdatePreviewService {
         }
     }
 
-    private PreparedMaterial prepareMaterial(Path registryPath, InstallationRecord record,
+    private PreparedMaterial prepareMaterial(Path registryPath, RegistryData data,
+                                             InstallationRecord record,
                                              CurrentUpdateState current, Path root,
                                              String targetTag, PrintStream progress,
                                              VerifiedPackageFetcher.ExpectedAsset expected,
                                              OperationContext context)
             throws IOException, InterruptedException, ManifestException {
         OfficialRepository repository = OfficialRepository.parse(current.repository());
-        Path workspaceParent = receiptStore.metadataDirectory(registryPath);
+        Path workspaceParent = PackageStagingLocation.parentFor(root,
+                receiptStore.metadataDirectory(registryPath), data);
         VerifiedPackageFetcher.Workspace workspace = new VerifiedPackageFetcher(transport).fetch(
                 repository, targetTag, workspaceParent, ".preview-", progress, expected, context);
         try {

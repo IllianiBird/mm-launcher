@@ -275,7 +275,8 @@ public final class ImportedCopyAdoptionService {
                 local = RootSnapshot.capture(root, context, OperationPhase.METADATA,
                         RootSnapshot.Scan.INITIAL_IMPORTED_COPY);
             }
-            Path workspaceParent = requireWorkspaceParent(before);
+            Path workspaceParent = PackageStagingLocation.parentFor(root,
+                    requireWorkspaceParent(before), before);
             attemptDirectory = AttemptDirectory.create(workspaceParent);
             requireNoRootOverlap(attemptDirectory.root(), before);
 

@@ -279,6 +279,76 @@ class OperationCancellationTest {
                 "a release withdrawn after discovery is not downloaded from the cached copy");
     }
 
+    @Test
+    void applyExtractionReplacesTheInspectionCopy() throws Exception {
+        byte[] archive = packageArchive();
+        VerifiedPackageFetcher fetcher = new VerifiedPackageFetcher(new CachingReleaseTransport(
+                new QueueTransport(response(metadata(archive)), binary(archive),
+                        response(metadata(archive))), null));
+        try (VerifiedPackageFetcher.Workspace workspace = fetcher.fetch(OfficialRepository.MEGAMEK,
+                "v2", temp, ".reextract-", quiet())) {
+            Path applied = fetcher.revalidateAndExtract(OfficialRepository.MEGAMEK, "v2",
+                    workspace, null, quiet());
+
+            assertFalse(Files.exists(workspace.extracted()),
+                    "only one unpacked copy is kept while applying");
+            assertTrue(Files.isRegularFile(applied.resolve("MegaMek.jar")));
+        }
+    }
+
+    @Test
+    void lowDiskSpaceStopsBeforeDownloading() throws Exception {
+        byte[] archive = packageArchive();
+        List<Path> probed = new ArrayList<>();
+        VerifiedPackageFetcher fetcher = new VerifiedPackageFetcher(new CachingReleaseTransport(
+                new QueueTransport(response(metadata(archive))), null), new SafeTarExtractor(),
+                folder -> {
+                    probed.add(folder);
+                    return archive.length;
+                });
+
+        NotEnoughSpaceException error = assertThrows(NotEnoughSpaceException.class,
+                () -> fetcher.fetch(OfficialRepository.MEGAMEK, "v2", temp, ".no-space-", quiet()));
+
+        assertEquals(List.of(temp), probed);
+        assertEquals(2L * archive.length, error.shortfall());
+        assertNotNull(error.location());
+        try (var entries = Files.list(temp)) {
+            assertEquals(0, entries.count(), "nothing is staged when space is short");
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    void inspectionCopyReplacedByAJunctionLeavesItsTargetAlone() throws Exception {
+        byte[] archive = packageArchive();
+        Path outside = Files.createDirectory(temp.resolve("replaced-target"));
+        Files.writeString(outside.resolve("marker"), "untouched");
+        VerifiedPackageFetcher fetcher = new VerifiedPackageFetcher(new CachingReleaseTransport(
+                new QueueTransport(response(metadata(archive)), binary(archive),
+                        response(metadata(archive))), null));
+        VerifiedPackageFetcher.Workspace workspace = fetcher.fetch(OfficialRepository.MEGAMEK,
+                "v2", temp, ".replaced-", quiet());
+        Path expanded = workspace.staging().resolve("expanded");
+        VerifiedPackageFetcher.deleteOwnedTree(expanded);
+        Process mklink = new ProcessBuilder(System.getenv("ComSpec"), "/d", "/c", "mklink", "/J",
+                expanded.toString(), outside.toString()).redirectErrorStream(true).start();
+        assertEquals(0, mklink.waitFor(),
+                new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        try {
+            Path applied = fetcher.revalidateAndExtract(OfficialRepository.MEGAMEK, "v2",
+                    workspace, null, quiet());
+
+            assertTrue(Files.isRegularFile(applied.resolve("MegaMek.jar")));
+            assertEquals("untouched", Files.readString(outside.resolve("marker")));
+            assertThrows(IOException.class, workspace::close,
+                    "cleanup still reports the replaced folder");
+            assertEquals("untouched", Files.readString(outside.resolve("marker")));
+        } finally {
+            Files.deleteIfExists(expanded);
+        }
+    }
+
     private static byte[] packageArchive() throws Exception {
         Map<String, byte[]> files = new LinkedHashMap<>();
         files.put("MegaMek.jar", jar());
