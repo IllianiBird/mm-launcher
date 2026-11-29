@@ -77,7 +77,10 @@ case/Unicode aliases, duplicates, and file/parent collisions are rejected, as ar
 devices, FIFOs, sparse/unknown entries, multiple roots, and reserved `.mm-launcher` state. The
 single wrapper directory is removed when publishing, so the selected destination itself is the
 application root. `InstallationInspector` then verifies the supported static layout and that the
-selected application is present. It does not classload or execute artifacts.
+selected application is present. It does not classload or execute artifacts. The root folder's
+created and modified times must stay the same across one full inspection. Network shares can
+report them a moment late, so a changed root is inspected up to three times, a second or two apart,
+before it fails.
 
 The shared legacy/CLI installer requires the destination parent to already exist, be real,
 canonical, and writable. The normal GUI planner may create at most four individually quoted real

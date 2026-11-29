@@ -104,6 +104,37 @@ class OnboardingTest {
     }
 
     @Test
+    void rootTimesThatSettleLateAreInspectedAgain() throws Exception {
+        Path root = suite("settling", true);
+        java.util.ArrayDeque<Inspection.RootIdentity> reads = new java.util.ArrayDeque<>(List.of(
+                new Inspection.RootIdentity(null, 1, 10), new Inspection.RootIdentity(null, 1, 20),
+                new Inspection.RootIdentity(null, 1, 20), new Inspection.RootIdentity(null, 1, 20)));
+        List<Long> pauses = new java.util.ArrayList<>();
+
+        Inspection result = new InstallationInspector(ignored -> reads.remove(), pauses::add)
+                .inspect(root);
+
+        assertEquals(new Inspection.RootIdentity(null, 1, 20), result.rootIdentity());
+        assertEquals(List.of(1_000L), pauses);
+        assertTrue(reads.isEmpty());
+    }
+
+    @Test
+    void rootThatKeepsChangingFailsAndNamesTheChangedTime() throws Exception {
+        Path root = suite("changing", true);
+        long[] modified = {0};
+        List<Long> pauses = new java.util.ArrayList<>();
+        InstallationInspector inspector = new InstallationInspector(
+                ignored -> new Inspection.RootIdentity(null, 1, ++modified[0]), pauses::add);
+
+        IOException error = assertThrows(IOException.class, () -> inspector.inspect(root));
+
+        assertEquals("application root changed during static inspection (modified 5 -> 6)",
+                error.getMessage());
+        assertEquals(List.of(1_000L, 2_000L), pauses);
+    }
+
+    @Test
     void requiresDirectDependenciesButAllowsMissingRelocatedTransitiveDependencies()
             throws Exception {
         Path unknown = suite("unknown", false);
