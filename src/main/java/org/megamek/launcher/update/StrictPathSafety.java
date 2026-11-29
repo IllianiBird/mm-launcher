@@ -55,10 +55,7 @@ public final class StrictPathSafety {
      * the tree (and any ownership marker in it) intact, and nothing outside it is touched. Windows
      * reports a junction as a directory, so a plain {@code Files.walk} would empty its target.
      *
-     * <p>Entries are deleted in reverse name order, children before their folder. Callers rely
-     * on that order: an update transaction's {@code staged} and {@code rollback} folders go
-     * before its {@code journal.json}, so an interrupted cleanup still leaves a recoverable
-     * journal.
+     * <p>Entries are deleted in reverse name order, children before their folder, as before.
      */
     public static void deleteOwnedTree(Path root, String refusal) throws IOException {
         if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
