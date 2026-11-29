@@ -135,6 +135,35 @@ class OnboardingTest {
     }
 
     @Test
+    void folderSwappedDuringInspectionFailsWithoutRetrying() throws Exception {
+        Path root = suite("swapped", true);
+        java.util.ArrayDeque<Inspection.RootIdentity> reads = new java.util.ArrayDeque<>(List.of(
+                new Inspection.RootIdentity("a", 1, 10), new Inspection.RootIdentity("b", 1, 10)));
+        List<Long> pauses = new java.util.ArrayList<>();
+
+        IOException error = assertThrows(IOException.class, () ->
+                new InstallationInspector(ignored -> reads.remove(), pauses::add).inspect(root));
+
+        assertEquals("application root changed during static inspection (file key)",
+                error.getMessage());
+        assertTrue(pauses.isEmpty());
+    }
+
+    @Test
+    void folderSwappedWhileWaitingToRetryFails() throws Exception {
+        Path root = suite("swapped-waiting", true);
+        java.util.ArrayDeque<Inspection.RootIdentity> reads = new java.util.ArrayDeque<>(List.of(
+                new Inspection.RootIdentity("a", 1, 10), new Inspection.RootIdentity("a", 1, 20),
+                new Inspection.RootIdentity("b", 1, 20), new Inspection.RootIdentity("b", 1, 20)));
+
+        IOException error = assertThrows(IOException.class, () ->
+                new InstallationInspector(ignored -> reads.remove(), millis -> { }).inspect(root));
+
+        assertEquals("application root changed during static inspection (file key)",
+                error.getMessage());
+    }
+
+    @Test
     void requiresDirectDependenciesButAllowsMissingRelocatedTransitiveDependencies()
             throws Exception {
         Path unknown = suite("unknown", false);

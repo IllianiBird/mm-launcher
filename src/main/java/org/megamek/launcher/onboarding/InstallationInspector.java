@@ -100,10 +100,11 @@ public final class InstallationInspector {
      */
     public Inspection inspect(Path requested) throws IOException {
         Path root = SafePath.directory(requested, "application root");
+        Inspection.RootIdentity first = identities.read(root);
+        Inspection.RootIdentity before = first;
         for (int attempt = 1; ; attempt++) {
-            Inspection.RootIdentity before = identities.read(root);
             Inspection result = inspectContents(root, before);
-            Inspection.RootIdentity after = identities.read(root);
+            Inspection.RootIdentity after = requireSameFolder(first, identities.read(root));
             if (before.equals(after)) return result;
             if (attempt == STABLE_ATTEMPTS) {
                 throw new IOException("application root changed during static inspection ("
@@ -115,7 +116,18 @@ public final class InstallationInspector {
                 Thread.currentThread().interrupt();
                 throw new InterruptedIOException("inspection was interrupted");
             }
+            before = requireSameFolder(first, identities.read(root));
         }
+    }
+
+    /** Only times may settle between passes; a different folder is never accepted. */
+    private static Inspection.RootIdentity requireSameFolder(Inspection.RootIdentity first,
+                                                            Inspection.RootIdentity current)
+            throws IOException {
+        if (!java.util.Objects.equals(first.fileKey(), current.fileKey())) {
+            throw new IOException("application root changed during static inspection (file key)");
+        }
+        return current;
     }
 
     private static String changes(Inspection.RootIdentity before, Inspection.RootIdentity after) {
