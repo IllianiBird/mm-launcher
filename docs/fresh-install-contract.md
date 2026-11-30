@@ -49,7 +49,7 @@ remain unsupported and launch-only.
 
 The GUI's **Fetch releases** action uses bounded complete-record discovery and pages product
 targets from records of the selected Core or Experimental channel, newest first. Experimental is
-offered only when **Show Experimental releases** is on. Page one contains the current product
+offered only when **Show Experimental game releases** is on. Page one contains the current product
 exactly once.
 Every displayed target requires all three product references to validate. Its source is the
 exact record asset, retained through planning and revalidation rather than re-resolving latest.
@@ -57,7 +57,7 @@ There is no website pointer, unclassified repository-history, or inferred-channe
 No picker metadata action downloads package bytes.
 
 Empty Home has a separate frame-scoped current snapshot contract. One background attempt resolves
-the three Core quick-install choices (six when **Show Experimental releases** is on) while both
+the three Core quick-install choices (six when **Show Experimental game releases** is on) while both
 install segments are disabled and **Use existing installation** remains enabled. Unavailable
 channels have disabled entries and explicit reasons. With Experimental shown, Experimental can
 remain installable when the default Core has no record. Changing the option discards the snapshot. Failure or partial

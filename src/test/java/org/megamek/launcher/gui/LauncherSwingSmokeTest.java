@@ -492,6 +492,22 @@ class LauncherSwingSmokeTest {
                         .setSelectedItem(initial));
             }
             waitFor(() -> services.appearance().theme() == initial);
+            JComboBox<?> languageCombo = findCombo(frame, "languageCombo");
+            Component languageNote = component(frame, "languageRestartNote");
+            assertFalse(onEdt(languageNote::isVisible), "the restart note waits for a language change");
+            assertEquals(org.megamek.launcher.internationalization.I18n.getText("Settings.language.restart"),
+                    onEdt(languageCombo::getToolTipText));
+            int openedIndex = onEdt(languageCombo::getSelectedIndex);
+            int otherIndex = openedIndex == 0 ? 1 : 0;
+            try {
+                SwingUtilities.invokeAndWait(() -> languageCombo.setSelectedIndex(otherIndex));
+                assertTrue(onEdt(languageNote::isVisible), "a pending language shows the restart note");
+            } finally {
+                SwingUtilities.invokeAndWait(() -> languageCombo.setSelectedIndex(openedIndex));
+            }
+            assertFalse(onEdt(languageNote::isVisible), "choosing the open language hides the note again");
+            Object openedTag = ((LauncherFrame.LanguageChoice) onEdt(languageCombo::getSelectedItem)).tag();
+            waitFor(() -> java.util.Objects.equals(services.language(), openedTag));
             JButton logs = waitForButton(frame, "viewOperationLogsButton");
             SwingUtilities.invokeAndWait(logs::doClick);
             JDialog logViewer = owned(frame, "Local operation logs");

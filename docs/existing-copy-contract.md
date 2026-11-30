@@ -133,7 +133,7 @@ Network work is refused on the Swing event thread.
 The observed product set maps deterministically: any supported bundle containing MekHQ uses the
 MekHQ repository, lab-only uses MegaMekLab, and MegaMek-only uses MegaMek. Other mixed or unknown
 sets are rejected. After the user chooses the future update policy (Core by default, or
-Experimental when **Show Experimental releases** is on), the launcher searches bounded release-list metadata rather than guessing
+Experimental when **Show Experimental game releases** is on), the launcher searches bounded release-list metadata rather than guessing
 `/tags/v<observed>`. It accepts exactly one eligible immutable tag whose normalized dotted version
 matches the observed build; leading zeroes are insignificant, but prerelease/build suffixes and
 component count are not discarded. Draft and ineligible releases do not qualify. A full final

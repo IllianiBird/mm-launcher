@@ -67,9 +67,10 @@ class WorkflowStructureTest {
         assertTrue(root.path("on").has("push"));
         assertTrue(root.path("on").has("pull_request"));
         JsonNode pushBranches = root.path("on").path("push").path("branches");
-        assertEquals(1, pushBranches.size(),
+        assertEquals(2, pushBranches.size(),
                 "PR branches must not launch duplicate push matrix builds");
         assertEquals("main", pushBranches.path(0).asText());
+        assertEquals("releases/**", pushBranches.path(1).asText(), "Core release branches are checked like main");
         assertEquals("read", root.path("permissions").path("contents").asText());
 
         JsonNode jobs = root.path("jobs");
@@ -289,7 +290,19 @@ class WorkflowStructureTest {
         JsonNode root = new ObjectMapper(new YAMLFactory()).readTree(text);
         assertEquals(1, root.path("on").size(), "publication must never run on push or PR");
         JsonNode dispatch = root.path("on").path("workflow_dispatch");
-        assertFalse(dispatch.has("inputs"), "patch release must require no version input");
+        assertEquals(1, dispatch.path("inputs").size(), "patch release must require no version input");
+        JsonNode releaseType = dispatch.path("inputs").path("release");
+        assertEquals("choice", releaseType.path("type").asText());
+        assertTrue(releaseType.path("required").asBoolean());
+        assertEquals("experimental", releaseType.path("default").asText());
+        assertEquals(List.of("experimental", "core", "cut-core"),
+                new ObjectMapper().convertValue(releaseType.path("options"), List.class));
+        assertEquals("Publish launcher release - ${{ inputs.release }} (${{ github.ref_name }})",
+                root.path("run-name").asText());
+        assertEquals("${{ inputs.release }}", root.path("env").path("RELEASE_TYPE").asText());
+        assertEquals(5, text.split("--release \"\\$RELEASE_TYPE\"", -1).length - 1,
+                "every release command receives the type through the environment");
+        assertFalse(text.contains("--release \"${{"), "input must pass through environment, not shell expansion");
         assertEquals("read", root.path("permissions").path("contents").asText());
         assertEquals("launcher-stable-release", root.path("concurrency").path("group").asText());
         assertFalse(root.path("concurrency").path("cancel-in-progress").asBoolean());
@@ -321,7 +334,7 @@ class WorkflowStructureTest {
         assertTrue(text.indexOf("Validate and capture optional Windows signing configuration")
                 < text.indexOf("Create repository-scoped release bot token"),
                 "invalid enabled signing must fail before candidate writes");
-        JsonNode validation = step(prepare, "Validate official main source and next unused patch version");
+        JsonNode validation = step(prepare, "Validate release type, dispatched branch and next unused patch version");
         assertEquals("${{ github.token }}", validation.path("env").path("GH_TOKEN").asText());
         assertTrue(validation.path("run").asText().contains("launcher_release.py prepare"));
         JsonNode bot = step(prepare, "Create repository-scoped release bot token");
@@ -333,11 +346,11 @@ class WorkflowStructureTest {
         assertEquals("mm-launcher", bot.path("with").path("repositories").asText());
         assertEquals("write", bot.path("with").path("permission-contents").asText());
         assertFalse(bot.path("with").path("skip-token-revoke").asBoolean());
-        JsonNode bump = step(prepare, "Prepare version-only candidate outside main");
+        JsonNode bump = step(prepare, "Prepare version-only candidate outside release branches");
         assertEquals("${{ steps.release-bot.outputs.token }}", bump.path("env").path("GH_TOKEN").asText());
         assertTrue(bump.path("run").asText().contains("launcher_release.py candidate"));
         assertFalse(prepare.has("permissions"), "default workflow token stays read-only during preparation");
-        assertTrue(text.indexOf("Validate official main source and next unused patch version")
+        assertTrue(text.indexOf("Validate release type, dispatched branch and next unused patch version")
                 < text.indexOf("Create repository-scoped release bot token"));
         JsonNode installers = jobs.path("installers");
         assertEquals("prepare", installers.path("needs").asText());
@@ -378,7 +391,7 @@ class WorkflowStructureTest {
                 verification.path("with").path("artifact-ids").asText());
         assertEquals("build/signing-verification", verification.path("with").path("path").asText());
         assertTrue(verification.path("with").path("merge-multiple").asBoolean());
-        JsonNode publication = step(publish, "Validate and publish the complete stable launcher release");
+        JsonNode publication = step(publish, "Validate and publish the complete launcher release");
         assertEquals("${{ needs.prepare.outputs.commit }}",
                 publication.path("env").path("RELEASE_COMMIT").asText());
         assertEquals("${{ needs.prepare.outputs.version }}",
@@ -406,7 +419,7 @@ class WorkflowStructureTest {
         assertEquals("error", retained.path("with").path("if-no-files-found").asText());
         assertEquals(14, retained.path("with").path("retention-days").asInt());
         assertFalse(retained.path("with").path("overwrite").asBoolean(), "the evidence must not be replaced");
-        assertTrue(text.indexOf("Validate and publish the complete stable launcher release")
+        assertTrue(text.indexOf("Validate and publish the complete launcher release")
                 < text.indexOf("Record verified publication for later CI reuse"));
         assertTrue(text.indexOf("Record verified publication for later CI reuse")
                 < text.indexOf("Retain immutable publication provenance"));
@@ -428,7 +441,7 @@ class WorkflowStructureTest {
         JsonNode syncToken = step(finalize, "Create repository-scoped version synchronization token");
         assertEquals(bot.path("with"), syncToken.path("with"));
         assertEquals("actions/create-github-app-token@v2", syncToken.path("uses").asText());
-        JsonNode sync = step(finalize, "Confirm published release and synchronize main");
+        JsonNode sync = step(finalize, "Confirm published release and synchronize its branches");
         assertEquals("${{ steps.release-bot.outputs.token }}", sync.path("env").path("GH_TOKEN").asText());
         assertEquals("${{ needs.prepare.outputs.base }}", sync.path("env").path("RELEASE_BASE").asText());
         assertEquals("${{ needs.prepare.outputs.commit }}", sync.path("env").path("RELEASE_COMMIT").asText());

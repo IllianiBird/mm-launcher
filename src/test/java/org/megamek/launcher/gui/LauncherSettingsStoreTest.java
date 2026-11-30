@@ -84,7 +84,7 @@ class LauncherSettingsStoreTest {
         assertEquals(java.toString(), saved.defaultJavaExecutable());
         assertEquals(21, saved.defaultJavaFeature());
         assertEquals(saved, store.read());
-        assertTrue(json.contains("\"schemaVersion\" : 8"));
+        assertTrue(json.contains("\"schemaVersion\" : 9"));
         assertTrue(json.contains("\"showExperimental\" : false"));
         assertFalse(json.contains("checkInstalledVersionsOnOpen"));
         assertFalse(json.contains("checkNewInstallsOnOpen"));
@@ -306,7 +306,7 @@ class LauncherSettingsStoreTest {
         assertFalse(read.showExperimental());
         store.writeShowExperimental(true);
         String json = Files.readString(store.path());
-        assertTrue(json.contains("\"schemaVersion\" : 8"));
+        assertTrue(json.contains("\"schemaVersion\" : 9"));
         assertTrue(json.contains("\"showExperimental\" : true"));
         assertEquals(LauncherAppearance.DEFAULT.withTheme(LauncherAppearance.Theme.LIGHT),
                 store.read().appearance().launcherAppearance());
@@ -370,7 +370,7 @@ class LauncherSettingsStoreTest {
         assertEquals(previous, Files.readString(store.path()), "reading never rewrites");
         store.writeInstallParent(temp.toAbsolutePath().normalize());
         String json = Files.readString(store.path());
-        assertTrue(json.contains("\"schemaVersion\" : 8"), json);
+        assertTrue(json.contains("\"schemaVersion\" : 9"), json);
         assertTrue(json.contains("\"installParent\""), json);
         assertTrue(store.read().showExperimental());
     }
@@ -471,7 +471,7 @@ class LauncherSettingsStoreTest {
         assertEquals(previous, Files.readString(store.path()), "reading never rewrites");
         store.writePlayIntro(false);
         String json = Files.readString(store.path());
-        assertTrue(json.contains("\"schemaVersion\" : 8"), json);
+        assertTrue(json.contains("\"schemaVersion\" : 9"), json);
         assertTrue(json.contains("\"playIntro\" : false"), json);
         assertTrue(store.read().showExperimental());
     }
@@ -524,7 +524,7 @@ class LauncherSettingsStoreTest {
         assertEquals(previous, Files.readString(store.path()), "reading never rewrites");
         store.writeLanguage("de");
         String json = Files.readString(store.path());
-        assertTrue(json.contains("\"schemaVersion\" : 8"), json);
+        assertTrue(json.contains("\"schemaVersion\" : 9"), json);
         assertTrue(json.contains("\"language\" : \"de\""), json);
         assertFalse(store.read().playIntro());
     }
@@ -559,6 +559,82 @@ class LauncherSettingsStoreTest {
                       "showExperimental" : false,
                       "installParent" : null,
                       "playIntro" : true
+                    }
+                    """.formatted(header);
+            Files.writeString(store.path(), malformed);
+
+            assertThrows(IOException.class, store::read, header);
+            assertEquals(malformed, Files.readString(store.path()));
+        }
+    }
+
+    @Test
+    void schemaEightReadsAsCoreLauncherUpdatesAndIsRewrittenOnTheNextChange() throws Exception {
+        LauncherSettingsStore store =
+                new LauncherSettingsStore(temp.resolve("registry.json"));
+        String previous = """
+                {
+                  "schemaVersion" : 8,
+                  "defaultJavaExecutable" : null,
+                  "defaultJavaFeature" : null,
+                  "appearance" : { "theme" : "light" },
+                  "showExperimental" : true,
+                  "installParent" : null,
+                  "playIntro" : false,
+                  "language" : "es"
+                }
+                """;
+        Files.writeString(store.path(), previous);
+
+        LauncherSettingsStore.Settings read = store.read();
+
+        assertEquals(LauncherSettingsStore.SCHEMA, read.schemaVersion());
+        assertFalse(read.experimentalLauncherUpdates());
+        assertTrue(read.showExperimental(), "game releases keep their own setting");
+        assertEquals("es", read.language());
+        assertEquals(previous, Files.readString(store.path()), "reading never rewrites");
+        store.writeExperimentalLauncherUpdates(true);
+        String json = Files.readString(store.path());
+        assertTrue(json.contains("\"schemaVersion\" : 9"), json);
+        assertTrue(json.contains("\"experimentalLauncherUpdates\" : true"), json);
+        assertEquals("es", store.read().language());
+        assertFalse(store.read().playIntro());
+    }
+
+    @Test
+    void experimentalLauncherUpdatesRoundTripAndOtherWritesKeepThem() throws Exception {
+        LauncherSettingsStore store =
+                new LauncherSettingsStore(temp.resolve("registry.json"));
+        assertFalse(store.read().experimentalLauncherUpdates());
+
+        assertTrue(store.writeExperimentalLauncherUpdates(true).experimentalLauncherUpdates());
+        assertTrue(store.writeShowExperimental(false).experimentalLauncherUpdates(), "other writes keep it");
+        assertTrue(store.writeLanguage("de").experimentalLauncherUpdates());
+        assertTrue(store.read().experimentalLauncherUpdates());
+        assertFalse(store.read().showExperimental(), "game releases keep their own setting");
+        assertFalse(store.writeExperimentalLauncherUpdates(false).experimentalLauncherUpdates());
+        assertFalse(store.read().experimentalLauncherUpdates());
+    }
+
+    @Test
+    void missingMistypedOrEarlyLauncherUpdateSettingIsRejectedWithoutRewrite() throws Exception {
+        LauncherSettingsStore store =
+                new LauncherSettingsStore(temp.resolve("registry.json"));
+        for (String header : List.of("\"schemaVersion\" : 9",
+                "\"schemaVersion\" : 9, \"experimentalLauncherUpdates\" : \"yes\"",
+                "\"schemaVersion\" : 9, \"experimentalLauncherUpdates\" : null",
+                "\"schemaVersion\" : 8, \"experimentalLauncherUpdates\" : true",
+                "\"schemaVersion\" : 10, \"experimentalLauncherUpdates\" : true")) {
+            String malformed = """
+                    {
+                      %s,
+                      "defaultJavaExecutable" : null,
+                      "defaultJavaFeature" : null,
+                      "appearance" : { "theme" : "light" },
+                      "showExperimental" : false,
+                      "installParent" : null,
+                      "playIntro" : true,
+                      "language" : null
                     }
                     """.formatted(header);
             Files.writeString(store.path(), malformed);

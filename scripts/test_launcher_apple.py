@@ -556,7 +556,7 @@ class AppleReleaseTest(unittest.TestCase):
             with self.subTest(command=command), patch.dict(os.environ, ENVIRONMENT, clear=True), \
                     patch("launcher_release.Path.cwd", return_value=self.root), \
                     patch("launcher_release.verify_checkout"), patch("launcher_release.GitHub") as github, \
-                    patch("launcher_release.sys.argv", ["launcher_release.py", command,
+                    patch("launcher_release.sys.argv", ["launcher_release.py", command, "--release", "core",
                           "--version", VERSION, "--commit", COMMIT, "--assets", str(self.assets),
                           "--macos-signing", "apple"]), self.assertRaises(release.ReleaseError):
                 release.main()
@@ -584,7 +584,7 @@ class AppleReleaseTest(unittest.TestCase):
         with patch.dict(os.environ, ENVIRONMENT, clear=True), \
                 patch("launcher_release.Path.cwd", return_value=self.root), \
                 patch("launcher_release.verify_checkout"), patch("launcher_release.GitHub", return_value=github), \
-                patch("launcher_release.sys.argv", ["launcher_release.py", "finalize",
+                patch("launcher_release.sys.argv", ["launcher_release.py", "finalize", "--release", "core",
                       "--version", version, "--commit", commit, "--base", base, "--assets", str(self.assets),
                       "--macos-signing", "apple", "--apple-verification", str(self.verification),
                       "--apple-team-id", TEAM, "--apple-signing-identity", IDENTITY]):

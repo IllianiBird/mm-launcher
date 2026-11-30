@@ -107,7 +107,10 @@ the helper records its result before reopening the launcher; the next launch con
 the installed version and quietly saves clean success in local diagnostics, without a
 success popup. On Windows a failed update rolls back to the previous launcher, which the
 helper reopens to show the failure. Failures, restart-required notices and staged installer cleanup warnings remain
-visible. Settings offers a manual check.
+visible. Settings offers a manual check. Update checks read the latest Core (stable) release; with
+**Get Experimental launcher updates** on, they take the newest published release of either channel,
+paging through the release list (up to ten pages of 30) until they reach the newest Experimental
+build, and fail the check rather than decide from a partial list.
 macOS uses the matching Intel or Apple Silicon package and opens Apple's Installer,
 including its normal authorization and security checks. The helper waits for Installer to
 close and confirms the package receipt and app version before reopening.
@@ -152,14 +155,44 @@ Gatekeeper, package-manager trust policy, or administrator authorization.
 
 ### Publishing a launcher release
 
+The launcher has the same two release channels as the MegaMek game suite:
+
+- **Experimental** builds are published from `main` as GitHub prereleases. Only players who turn on
+  **Get Experimental launcher updates** in Settings receive them.
+- **Core** builds are published from a `releases/<major>.<minor>` branch as the stable release.
+  Everyone receives them. Critical fixes for Core are made on that branch, so a hotfix never includes
+  Experimental work from `main`.
+
+Both channels share one version counter per line. For example, `main` publishes Experimental
+`0.15.1` to `0.15.4`. Cutting Core then publishes `0.15.5`, creates `releases/0.15` at it, and moves
+`main` to `0.16.0`. Core hotfixes continue from `0.15.6`, and the next Experimental build is `0.16.1`.
+
 The manually dispatched `Publish launcher release` workflow is independent of the game-suite
-coordinator. Select **main** and click **Run workflow**, with no version field. It increments the
+coordinator. Click **Run workflow**, choose a release type, and select the branch it expects:
+
+| Release type | Branch | Result |
+|---|---|---|
+| `experimental` | `main` | Prerelease; fast-forwards `main` to the version commit. |
+| `cut-core` | `main` | Stable release; creates `releases/<line>` at it and moves `main` to the next minor line. |
+| `core` | `releases/<line>` | Stable hotfix; fast-forwards that release branch. |
+
+There is no version field. The workflow increments the
 committed patch version (for example `0.14.5` to `0.14.6`), prepares a version-only commit on
 `release-candidates/<version>/<run-id>` using a dedicated release bot, and captures that
-exact candidate. **Main's version does not change during preparation or builds.** It refuses forks, other
-branches, stale dispatches, existing candidate tags/releases (including drafts), and a version
-not newer than every published stable launcher release. It never runs automatically on pushes
-or pull requests. Major/minor version changes remain explicit source changes.
+exact candidate. **The release branch's version does not change during preparation or builds.** It refuses forks,
+the wrong branch for the release type, a release branch whose version belongs to another line, stale dispatches,
+existing candidate tags/releases (including drafts), and a version not newer than every release in its line.
+Every branch and version change a release makes (the branch it updates or creates, and for a Core cut the
+next-line version `main` moves to) is derived and checked during preparation, before anything is written,
+so a cut whose next line would be invalid or already used is refused up front rather than after publishing.
+While a cut's finalization hasn't moved `main` to the next line, Experimental releases from `main` are refused.
+It never runs automatically on pushes or pull requests. Major/minor version changes are otherwise explicit source changes.
+
+Fixes merged to `main` with the **Backport** label are copied to the newest `releases/*` branch by the
+`Backport merged pull requests` workflow, which opens a pull request there (a `backport <branch>` label
+names another branch). It uses `BACKPORT_APP_ID` and `BACKPORT_APP_PRIVATE_KEY` when configured, otherwise
+the Actions token, whose pull requests need CI started by hand. Patch pull requests are merged by hand once
+their build passes; unlike MegaMek's, the launcher's backport workflow never merges automatically.
 
 The workflow calls the ordinary native-installer CI at the captured candidate commit and
 waits for all four platforms' builds, the Flatpak build, package inspections, required headless tests,
@@ -170,25 +203,32 @@ records from the Mac packaging jobs, and retains one immutable final asset
 set. The write-enabled publication job downloads that exact artifact ID, checks the filenames and
 hashes, creates `v<version>` at the tested commit, and uploads the complete asset set. GitHub must
 report the expected uploaded asset IDs, sizes, URLs, and SHA-256 digests, including the digest used
-by native self-update. All installers must fit the updater's 300 MiB limit.
+by native self-update. All installers must fit the updater's 300 MiB limit. Release notes list the
+changes since the previous release of the same channel.
 
-Publication goes straight to a stable release in that same run, with no draft-review approval
+Publication goes straight to a published release in that same run, with no draft-review approval
 stage. The upload operation briefly uses GitHub's draft flag so an incomplete asset set cannot
-become the update target; it is cleared automatically only after verification. The workflow then
-verifies the official latest-stable endpoint. Windows and Mac signing remain independently disabled
+become the update target; it is cleared automatically only after verification. Core releases then
+verify the official latest-stable endpoint; Experimental prereleases never become latest. Windows and Mac signing remain independently disabled
 until their approved credentials are configured and explicitly activated. Linux installers remain
 unsigned. A separate finalization job downloads the same final artifact ID and rechecks
-the published release, latest endpoint,
-tested tag, and version-only candidate, then fast-forwards `main` without force. Main must
-still match the captured base commit; concurrent work is never overwritten.
+the published release, latest endpoint (Core only),
+tested tag, and version-only candidate, then fast-forwards the dispatched branch without force. The branch must
+still match the captured base commit; concurrent work is never overwritten. A Core cut instead creates
+`releases/<line>` at the candidate and moves `main` to the next line with a version-only commit, so
+its rerun is safe and it never overwrites a `main` that moved meanwhile.
 During upload, GitHub may give draft assets a temporary `untagged-...` download address.
 The publisher accepts it only when it matches that draft's official release-page address and
 the exact asset name. Once published, every download address must use the final `v<version>`
 tag, including on the latest-stable endpoint. Asset IDs, sizes, states and SHA-256 checks remain
 mandatory throughout.
 
+Launchers released before the channels existed only read the latest stable release, so they
+ignore Experimental builds. Ship the first channel-aware launcher as Core (run `cut-core`), so
+those players can reach the Settings option.
+
 The release bot needs one-time installation, repository-scoped Contents write permission, an
-explicit protected-main ruleset bypass, the `LAUNCHER_RELEASE_APP_ID` Actions variable, and
+explicit ruleset bypass for `main` and `releases/**` (it pushes both and creates release branches), the `LAUNCHER_RELEASE_APP_ID` Actions variable, and
 the `LAUNCHER_RELEASE_APP_PRIVATE_KEY` Actions secret. Preparation and finalization each use
 a fresh, repository-scoped App token, revoked at the end of their job; neither token is
 passed to builds or publication. See
@@ -429,18 +469,23 @@ or **Some installations could not be checked**. Available updates are shown only
 repeat an obvious post-install “ready” message or place status text above navigation.
 
 The title bar shows the packaged MegaMek Launcher version (or "development build" outside a
-packaged release). Settings also includes **Releases**, **Launcher update** on supported native
-installations, **Community**, and **Latest news**. **Releases** holds **Show Experimental releases**
+packaged release). Settings opens with **Appearance**, where **Theme** and **Language** sit side by
+side above **Play intro animation**. Settings also includes **Releases** (titled **Releases and
+updates** on supported native installations), **Community**, and **Latest news**. **Releases** holds
+**Show Experimental game releases**
 (off by default) with the warning
 that Experimental builds help us test and may break things. Turning it on first asks for
 confirmation: Experimental releases are for testing and features may break or be incomplete.
 Cancel leaves it off. Turning it on only adds Experimental
 choices to quick install, the version picker, and adoption; it never changes an installed copy's
-channel. It is saved in launcher settings. Latest news reads the official MegaMek Atom feed once per launcher window,
+channel. It is saved in launcher settings. On supported native installations the same section adds
+**Get Experimental launcher updates** (off by default), which offers this launcher's own
+Experimental builds after a confirmation and shares the warning, then **Check for launcher update**. Turning it off never downgrades: the launcher keeps its
+version until a newer Core launcher is out. Latest news reads the official MegaMek Atom feed once per launcher window,
 independently of installation checks, and shows up to three dated headlines linking to official
 posts. **All news** opens the blog archive even if the feed cannot be loaded; news never blocks
-the launcher. At wide window sizes Settings places Game Java, Diagnostics, and
-Launcher update in one column beside Community and Latest news in an equally wide
+the launcher. At wide window sizes Settings places Appearance, Releases, Game Java, and
+Diagnostics in one column beside Community and Latest news in an equally wide
 column; narrower windows stack the groups in reading order above the fixed bottom
 navigation. News titles, **Join Discord**, and **All news** use unboxed, underlined accent-color
 links with keyboard focus/activation; dates appear separately in smaller muted text.
@@ -539,7 +584,7 @@ styled map-color popup containing exactly:
 2. **Install latest MegaMekLab Core**
 
 Core is for playing. Experimental builds help us test and may break things, so they are opt-in:
-when **Show Experimental releases** is on in Settings (it is off by default), the popup also
+when **Show Experimental game releases** is on in Settings (it is off by default), the popup also
 offers:
 
 3. **Install latest MekHQ Experimental**
@@ -549,7 +594,7 @@ offers:
 Each available row includes its validated suite version in parentheses. One background
 snapshot per launcher-window session discovers complete suite records for the offered channels,
 validates all three exact product references before offering any product, and caches
-release IDs. Changing **Show Experimental releases** discards that snapshot so the next Home
+release IDs. Changing **Show Experimental game releases** discards that snapshot so the next Home
 visit loads the matching choices. The record's mandatory SHA-256 remains authoritative when GitHub omits its digest.
 There is no website YAML or independent-latest-release fallback. While it loads, both install segments are visibly disabled and removed from
 keyboard focus, while **Use existing installation** remains available. Failure keeps installation
@@ -677,7 +722,7 @@ product, so managed Home never gains launch buttons from a mixed or title-inferr
 The Installations page's dark **Install another version** dialog defaults to MekHQ and Core. Its
 top text recommends Core for most players who want to play the game and, when Experimental is
 offered, says Experimental releases are for testing and may break or be incomplete. Its
-**Release type** select offers Experimental only when **Show Experimental releases** is on.
+**Release type** select offers Experimental only when **Show Experimental game releases** is on.
 Its Product/Release type/**Fetch releases** row discovers bounded complete records and shows one page
 of product targets from records of the selected channel, newest first. Page one contains the
 current product exactly once.
@@ -869,7 +914,7 @@ menu offers **Enable updates…**; suffixed nightly/snapshot or unreadable versi
 official release and are not offered it. Incomplete or corrupt managed metadata never gets that action.
 
 The opt-in flow shows the statically detected applications/version and a fixed future channel
-(Core by default, or Experimental when **Show Experimental releases** is on). It treats that information only as a candidate. Before
+(Core by default, or Experimental when **Show Experimental game releases** is on). It treats that information only as a candidate. Before
 offering Enable, the launcher resolves one exact release in the matching fixed official
 repository, requires its bounded asset name/size and validated official URL, downloads that
 package once, verifies a valid published SHA-256 when present (or records the SHA-256 computed

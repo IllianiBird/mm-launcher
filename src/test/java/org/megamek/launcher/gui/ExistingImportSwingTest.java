@@ -791,7 +791,7 @@ class ExistingImportSwingTest {
                     "Version 0.51.07.1 is currently an Experimental release, not a Core release."));
             assertTrue(message.getText().contains("No files were changed."));
             assertTrue(message.getText().contains(
-                    "first turn on Show Experimental releases in Settings"));
+                    "first turn on Show Experimental game releases in Settings"));
             assertNull(find(mismatch, "retrySuggestedAdoptionButton"));
             assertEquals(0, countButtonText(mismatch, "Try Experimental"));
             JButton close = (JButton) find(mismatch, "closeAdoptionResultButton");

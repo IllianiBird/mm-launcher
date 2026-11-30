@@ -104,24 +104,30 @@ do not change Windows Explorer's `.msi` file association. The internal
 `mm-launcher` CLI name remains compatible.
 The macOS app bundle includes a MegaMek.png-derived ICNS in `Contents/Resources`.
 
-## Manual stable launcher releases
+## Manual launcher releases (Core and Experimental)
 
 `Publish launcher release` is a separate, manual-only entry point in
-[launcher-release.yml](../.github/workflows/launcher-release.yml). Dispatch it from official
-`MegaMek/mm-launcher` **main** with no version input. The workflow reads the version committed
+[launcher-release.yml](../.github/workflows/launcher-release.yml). Its required release type selects
+the channel and the branch it must be dispatched from in official `MegaMek/mm-launcher`:
+`experimental` (a GitHub prerelease, never latest) and `cut-core` (the first stable release of a line)
+run from **main**; `core` (a stable hotfix) runs from `releases/<major>.<minor>`. There is no version
+input. The workflow reads the version committed
 at dispatch and increments only its patch number on a run-specific
 `release-candidates/<version>/<run-id>` branch. For example, committed `0.14.5` produces
-a `0.14.6` candidate while `main` remains `0.14.5` throughout builds and publication.
+a `0.14.6` candidate while the dispatched branch remains `0.14.5` throughout builds and publication.
 Versions are canonical `major.minor.patch` within Windows Installer's numeric limits; a patch
 at 65535 fails rather than silently rolling into a different minor version.
-It must be unused (with or without a `v` tag prefix) and newer than every published stable
-launcher version. Existing tags and releases, including drafts left by failed runs, are not reused.
+It must be unused (with or without a `v` tag prefix). Both channels share one patch counter per
+`major.minor` line, so it must be newer than every published release in its line, and no newer line may
+be released yet. A release branch's committed version must belong to that branch's line, and `main`
+refuses Experimental releases while a cut's `releases/<line>` exists but `main` hasn't moved on.
+Existing tags and releases, including drafts left by failed runs, are not reused.
 The workflow serializes publication attempts without cancelling an in-flight attempt.
 
 Preparation first validates the candidate using read-only access. A dedicated GitHub App then
 creates a Git tree differing only in the version literal in `build.gradle.kts`, verifies the
-tree and single parent, and creates the candidate branch without touching `main`.
-At preparation, `main` must still match the dispatched
+tree and single parent, and creates the candidate branch without touching the dispatched branch.
+At preparation, that branch must still match the dispatched
 commit; an intervening change or stale queued dispatch fails instead of overwriting newer work.
 The version file's formatting and other content are preserved.
 
@@ -223,16 +229,21 @@ installers no larger than the updater's 300 MiB limit. It creates a new lightwei
 at the tested commit, uploads all fourteen files, and requires GitHub's uploaded state, immutable IDs,
 sizes, exact download URLs, and SHA-256 digests to match. A temporary GitHub draft is only an
 upload implementation detail: no human draft-review gate is added. After all checks, that same
-job publishes a normal stable release and verifies the latest-stable endpoint consumed by the
-native updater.
+job publishes the release. A Core release is a normal stable release whose latest-stable endpoint,
+consumed by the native updater, is verified; an Experimental release is a prerelease with
+`make_latest: false`, labelled as Experimental, that only opted-in launchers read from the release
+list. Release notes are generated from the previous release of the same channel.
 
 Only then does a separate finalization job obtain a fresh, repository-scoped App token.
 It re-verifies the candidate's exact parent, base blob and version-only tree; the public
-release's complete assets/checksums; the tested tag SHA; and the latest stable endpoint.
-If `main` still matches the captured base, it advances `main` to the tested candidate with
+release's complete assets/checksums; the tested tag SHA; and, for Core, the latest stable endpoint.
+If the dispatched branch still matches the captured base, it advances that branch to the tested candidate with
 `force: false`. An already-synchronized candidate is acknowledged without a write.
-A changed main or denied/ambiguous write fails explicitly as **version synchronization pending**;
-the workflow never overwrites parallel work.
+A changed branch or denied/ambiguous write fails explicitly as **version synchronization pending**;
+the workflow never overwrites parallel work. A `cut-core` finalization instead creates
+`releases/<line>` at the candidate, then moves `main` (still at the captured base) to the next minor
+line's `.0` version with a version-only commit whose parent is the candidate. A rerun acknowledges a
+branch already created at the candidate and a `main` already moved to the next line.
 
 While the release is a draft, GitHub can return an `untagged-...` download URL.
 Staging accepts either the final versioned URL or the temporary URL derived from
@@ -741,6 +752,8 @@ can commit a version:
 2. In the repository's **Settings > Rules > Rulesets > Protect Main Branch**, add that App
    to the bypass list with **Always allow**. A pull-request-only bypass cannot perform this
    direct version commit. Keep code-owner review and the other protections for everyone else.
+   The App also creates and pushes `releases/*` branches: if a ruleset restricts those (or
+   branch creation), give the App the same **Always allow** bypass there.
    If additional active rulesets restrict main writes, the App must be explicitly authorized
    there too; the workflow must not weaken or disable protections.
 3. In **Settings > Secrets and variables > Actions > Variables**, add

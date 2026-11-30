@@ -252,7 +252,7 @@ class LauncherSigningTest(unittest.TestCase):
                     patch("launcher_release.Path.cwd", return_value=self.root), \
                     patch("launcher_release.verify_checkout"), \
                     patch("launcher_release.GitHub") as github, \
-                    patch("launcher_release.sys.argv", ["launcher_release.py", command,
+                    patch("launcher_release.sys.argv", ["launcher_release.py", command, "--release", "core",
                           "--version", VERSION, "--commit", COMMIT, "--assets", str(self.destination),
                           "--windows-signing", "signpath"]), self.assertRaises(release.ReleaseError):
                 release.main()
@@ -273,14 +273,14 @@ class LauncherSigningTest(unittest.TestCase):
                 patch("launcher_release.Path.cwd", return_value=self.root), \
                 patch("launcher_release.verify_checkout"), \
                 patch("launcher_release.GitHub", return_value=github), \
-                patch("launcher_release.sys.argv", ["launcher_release.py", "finalize",
+                patch("launcher_release.sys.argv", ["launcher_release.py", "finalize", "--release", "core",
                       "--version", version, "--commit", commit, "--base", base,
                       "--assets", str(self.destination), "--windows-signing", "signpath",
                       "--signing-verification", str(self.verification),
                       "--signer-certificate-sha256", CERTIFICATE]):
             release.main()
         self.assertEqual(commit, github.main["object"]["sha"])
-        self.assertEqual([("PATCH", f"{release.API}/git/refs/heads/main")],
+        self.assertEqual([("PATCH", f"{release.API}/git/refs/heads/releases/0.14")],
                          [(method, endpoint) for method, endpoint, _ in github.calls if method != "GET"])
 
     @patch("builtins.print")

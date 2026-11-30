@@ -76,9 +76,13 @@ def configuration(environment, require_credentials=True):
 
 def require_release(environment):
     if (environment.get("GITHUB_REPOSITORY") != release.REPOSITORY
-            or environment.get("GITHUB_REF") != "refs/heads/main"
             or environment.get("GITHUB_EVENT_NAME") != "workflow_dispatch"):
-        raise release.ReleaseError("Apple signing is restricted to official manual dispatch from main")
+        raise release.ReleaseError("Apple signing is restricted to official manual release dispatch")
+    try:
+        release.dispatched_branch(environment)
+    except release.ReleaseError as error:
+        raise release.ReleaseError("Apple signing is restricted to official manual dispatch from main "
+                                   "or a releases/<major.minor> Core branch") from error
 
 
 def run(command, timeout=120):
