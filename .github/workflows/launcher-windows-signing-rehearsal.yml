@@ -1,0 +1,129 @@
+# Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: "Maintenance: Test Windows signing (no publication)"
+run-name: Windows signing rehearsal (${{ github.sha }})
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launcher-windows-signing-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      client_id: ${{ steps.signing.outputs.client_id }}
+      tenant_id: ${{ steps.signing.outputs.tenant_id }}
+      endpoint: ${{ steps.signing.outputs.endpoint }}
+      account: ${{ steps.signing.outputs.account }}
+      profile: ${{ steps.signing.outputs.profile }}
+      publisher: ${{ steps.signing.outputs.publisher }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test release tooling without network or publication
+        run: python3 -B -m unittest discover -s scripts -p 'test_launcher_*.py'
+      - name: Validate main and capture the Azure signing settings
+        id: signing
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          WINDOWS_SIGNING_PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
+        run: python3 -B scripts/launcher_release.py signing-rehearsal-plan
+
+  windows:
+    needs: plan
+    runs-on: windows-2025
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 45
+    env:
+      SOURCE_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          # Hosted runners preinstall older Temurin builds; always fetch the newest 21.
+          check-latest: true
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install verified WiX 3.14 binaries
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip'
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP/wix314-binaries.zip"
+          $expected = '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31'
+          $actual = (Get-FileHash -LiteralPath "$env:RUNNER_TEMP/wix314-binaries.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $expected) { throw "WiX archive SHA-256 mismatch: $actual" }
+          New-Item -ItemType Directory -Force .tools/wix314 | Out-Null
+          Expand-Archive "$env:RUNNER_TEMP/wix314-binaries.zip" -DestinationPath .tools/wix314
+          if (!(Test-Path .tools/wix314/candle.exe) -or !(Test-Path .tools/wix314/light.exe)) {
+            throw 'WiX binaries are missing after extraction.'
+          }
+      - name: Install the .NET 10 runtime for the Artifact Signing client
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Sign in to Azure (OIDC, no stored secret)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ needs.plan.outputs.client_id }}
+          tenant-id: ${{ needs.plan.outputs.tenant_id }}
+          allow-no-subscriptions: true
+      - name: Install verified Windows signing tools
+        shell: pwsh
+        run: ./scripts/install_windows_signing.ps1
+      - name: Build the signed Windows MSI without installing
+        shell: pwsh
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ needs.plan.outputs.endpoint }}
+          AZURE_SIGNING_ACCOUNT: ${{ needs.plan.outputs.account }}
+          AZURE_SIGNING_PROFILE: ${{ needs.plan.outputs.profile }}
+        run: .\gradlew.bat "-PbuildIdentifier=$env:SOURCE_COMMIT" -PwindowsSigning=azure buildWindowsInstaller
+      - name: Verify the publisher signatures
+        shell: pwsh
+        env:
+          WINDOWS_PUBLISHER: ${{ needs.plan.outputs.publisher }}
+        run: |
+          $msi = @(Get-ChildItem build/distributions -File -Filter 'MegaMek-Launcher-*-windows-x64.msi')
+          if ($msi.Count -ne 1) { throw 'Expected exactly one Windows MSI.' }
+          $version = [regex]::Match($msi[0].Name, '^MegaMek-Launcher-([0-9]+\.[0-9]+\.[0-9]+)-').Groups[1].Value
+          ./scripts/verify_launcher_windows_signature.ps1 -Version $version -Commit $env:SOURCE_COMMIT `
+            -Publisher $env:WINDOWS_PUBLISHER -Verification build/distributions/windows-x64-signing.json
+      - name: Retain the test-only signed installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: TEST-ONLY-Windows-signed-launcher-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/distributions/MegaMek-Launcher-*-windows-x64.msi
+            build/distributions/MegaMek-Launcher-*-windows-x64.msi.sha256
+            build/distributions/windows-x64-signing.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Report rehearsal evidence without publication
+        shell: pwsh
+        run: |
+          @(
+            '## Windows signing rehearsal passed'
+            'The MSI, its folder-picker custom action and the launcher executable are signed and timestamped by the configured publisher.'
+            'This is a test-only installer for SmartScreen and Smart App Control testing.'
+            'No release, tag, candidate branch or version change was created.'
+            'Release signing remains separately controlled by LAUNCHER_SIGNING_ENABLED.'
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY

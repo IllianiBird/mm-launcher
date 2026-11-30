@@ -234,30 +234,29 @@ a fresh, repository-scoped App token, revoked at the end of their job; neither t
 passed to builds or publication. See
 [release bot setup](docs/archive-distribution-contract.md#release-bot-setup).
 
-Windows signing is **off** when `LAUNCHER_SIGNING_ENABLED` is unset or `false`.
-Enabling it requires the approved SignPath organization/project/policy/artifact configuration,
-submitter token, and signing certificate SHA-256. Invalid flags or incomplete enabled
-configuration fail before candidate creation. Once enabled, signing, trusted Authenticode,
-timestamp, certificate-pin, MSI identity or final-checksum failures block publication; there is
-no unsigned fallback. Production signing runs only in the official manually dispatched release workflow,
-never in PR or ordinary native-installer builds. The service waits up to one hour for the
-configured signing approval; timeout/rejection leaves the candidate unpublished.
+Windows signing is **off** when `LAUNCHER_SIGNING_ENABLED` is unset or `false`, and Windows
+releases ship unsigned. When enabled, the official release signs through
+[Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/): the launcher
+executable, the installer's folder-picker custom action and the MSI are each signed and
+timestamped on the Windows runner. Sign-in uses GitHub OIDC, so the repository stores no
+signing secret. Every Azure value is an Actions variable, so moving to another identity or
+certificate profile (for example, from a maintainer's test certificate to the project's
+release certificate) only changes variables. Invalid flags or incomplete enabled configuration fail
+before candidate creation. Once enabled, a missing signature, a wrong publisher, a missing
+timestamp or a stale checksum blocks publication; there is no unsigned fallback. Production
+signing runs only in the official manually dispatched release workflow, never in PR or ordinary
+native-installer builds.
 See [optional Windows signing setup](docs/archive-distribution-contract.md#optional-windows-signing).
-The integration can be prepared without an account, but **real signing remains unverified until
-Foundation approval, service configuration and an authorized end-to-end release test**.
 
 The **Maintenance:** workflows are manual-only signing rehearsals and diagnostics.
 They do not run on pushes or pull requests and do not publish releases.
 
-For Foundation onboarding, use **Maintenance: Test Windows signing (no publication)**
-from **main**, after its project/artifact settings, CI submitter token and
-`SIGNPATH_TEST_CERTIFICATE_SHA256` are configured. It hardcodes `test-signing`, builds/tests
-the unchanged main commit through ordinary native CI, and verifies the self-signed MSI using
-an isolated pinned certificate without modifying any trust store. Results are test-only
-Actions artifacts, never releases or updates; do not distribute or install them.
-Keep `LAUNCHER_SIGNING_ENABLED` disabled. Send the successful run to the Foundation for setup
-review and production certificate provisioning.
-See [test-signing onboarding](docs/archive-distribution-contract.md#signpath-test-signing-onboarding).
+To test a certificate profile before a release, dispatch
+**Maintenance: Test Windows signing (no publication)** from **main** (a fork works too, with its own
+Azure settings). It builds, signs and verifies the MSI with the configured profile and
+retains it as a 14-day **TEST-ONLY** Actions artifact for SmartScreen and Smart App Control
+testing. It never creates a release, tag or version change, and ignores `LAUNCHER_SIGNING_ENABLED`.
+See [signing rehearsal](docs/archive-distribution-contract.md#windows-signing-rehearsal).
 
 Apple signing is **off** when `APPLE_SIGNING_ENABLED` is unset or `false`.
 When enabled, the existing Intel and Apple Silicon Mac runners use temporary keychains and
