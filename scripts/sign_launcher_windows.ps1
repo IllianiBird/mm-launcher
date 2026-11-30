@@ -11,7 +11,7 @@
 # Gradle passes the files positionally, so only Path may take positional values.
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    # Skip files that already carry a signature (vendor-signed runtime files).
+    # Sign only files with no signature at all, leaving vendor-signed runtime files untouched.
     [switch]$UnsignedOnly,
     [string]$Tools,
     [Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)][string[]]$Path
@@ -40,13 +40,19 @@ if ($settings.AZURE_SIGNING_ENDPOINT -notmatch '^https://[a-z0-9]+\.codesigning\
 }
 
 $files = @()
+$skipped = 0
 foreach ($item in $Path) {
     $file = (Resolve-Path -LiteralPath $item).ProviderPath
-    if ($UnsignedOnly -and (Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'NotSigned') { continue }
+    if ($UnsignedOnly -and (Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'NotSigned') {
+        $skipped++
+        continue
+    }
     $files += $file
 }
+if ($UnsignedOnly) {
+    Write-Host "Signing $($files.Count) unsigned file(s); left $skipped already-signed file(s) untouched."
+}
 if ($files.Count -eq 0) {
-    Write-Host 'No unsigned files to sign.'
     exit 0
 }
 

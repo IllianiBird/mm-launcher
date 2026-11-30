@@ -363,10 +363,14 @@ abstract class WindowsAppImage : WindowsSigningTask() {
         check(File(image, "runtime/bin/java.exe").isFile) {
             "The app image runtime must contain bin/java.exe for launched games."
         }
-        // The runtime's binaries already carry their vendor's signature.
+        // Always sign the launcher, even if jpackage left a broken template signature on it.
+        val launcher = File(image, "MegaMek Launcher.exe")
+        signFiles(listOf(launcher))
+        // Runtime binaries keep their vendor signature; any without one are signed with ours,
+        // and the signing script logs how many.
         signFiles(
             image.walkTopDown()
-                .filter { it.isFile && it.extension.lowercase() in setOf("exe", "dll") }
+                .filter { it.isFile && it != launcher && it.extension.lowercase() in setOf("exe", "dll") }
                 .toList(),
             unsignedOnly = true
         )

@@ -290,8 +290,10 @@ The Windows job of the native installer workflow builds with `-PwindowsSigning=a
 while Gradle builds:
 
 1. The app image's `MegaMek Launcher.exe`. jpackage builds the app image separately
-   (`windowsAppImage`) so the launcher is signed before WiX packages it. The bundled runtime is
-   already vendor-signed and is left untouched.
+   (`windowsAppImage`) so the launcher is signed before WiX packages it. The launcher is always
+   signed, whatever signature state jpackage left it in. Bundled runtime binaries keep their
+   vendor signature; any that have none are signed with ours, and the build log and verifier
+   report how many (none with the current Temurin runtime).
 2. The `LauncherFolderPicker.CA.dll` folder-picker custom action embedded in the MSI.
 3. The MSI, after the upgrade-removal scheduling edit, so nothing changes it afterwards.
 
@@ -305,15 +307,17 @@ SHA-256) and authenticates only through the Azure CLI session from OIDC. The cli
 Before upload, `scripts/verify_launcher_windows_signature.ps1` requires a `Valid`, timestamped
 signature on all three files. Each must be signed by the configured publisher common name and
 chain to a `Microsoft ID Verified CS *` issuer under
-`Microsoft Identity Verification Root Certificate Authority 2020`. Every other app-image binary
-must be validly (vendor) signed. The verifier writes a bounded schema 2 record binding the
-publisher, issuer, version, source commit and final MSI size and SHA-256 digest. Gradle
+`Microsoft Identity Verification Root Certificate Authority 2020`. Artifact Signing rotates its
+certificates daily across more than one intermediate, so the three files may have different
+issuing CAs. Every other app-image binary must be validly signed. The verifier writes each
+file's signer and chain to the job summary, and a bounded schema 2 record binding the
+publisher, the MSI's issuer, version, source commit and final MSI size and SHA-256 digest. Gradle
 writes the MSI checksum after signing. The release job runs on Linux and never re-signs: it only binds that
 record to the staged bytes (`scripts/launcher_signing.py verify-windows`). The publisher,
 provenance recorder and finalizer validate the same binding. Signed release notes name the
 publisher and Azure Artifact Signing; disabled release notes keep saying the installer is unsigned.
 
-A missing signature or timestamp, a wrong publisher or issuing CA, a stale checksum or a record
+A missing signature or timestamp, a wrong publisher or root, a stale checksum or a record
 mismatch stops publication. There is no unsigned fallback and no nonblocking signing step.
 Published assets and tags are never overwritten.
 

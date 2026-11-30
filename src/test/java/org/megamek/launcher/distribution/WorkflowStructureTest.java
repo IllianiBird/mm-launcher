@@ -333,6 +333,9 @@ class WorkflowStructureTest {
         assertTrue(gradle.contains("signFiles(listOf(packed))"), "the folder-picker custom action must be signed");
         assertTrue(gradle.indexOf("upgradeRemovalScript.get()") < gradle.indexOf("signFiles(listOf(generated))"),
                 "the MSI must be signed after its last edit");
+        assertTrue(gradle.contains("signFiles(listOf(launcher))")
+                        && gradle.contains("it != launcher && it.extension"),
+                "the launcher must be signed on its own, never skipped by the unsigned-only runtime filter");
         String normalizedGradle = gradle.replace("\r\n", "\n");
         assertTrue(normalizedGradle.contains("abstract val signingIdentity: Property<String>")
                         && normalizedGradle.contains("\"AZURE_SIGNING_PROFILE\"")
