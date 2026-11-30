@@ -255,6 +255,38 @@ def next_line_version(value):
     return candidate
 
 
+@dataclass(frozen=True)
+class ReleasePlan:
+    """Every branch and version change one release makes, fixed before its first write."""
+    kind: str
+    version: str
+    line: str
+    prerelease: bool
+    # The branch fast-forwarded to the release commit, if any.
+    synchronized: str | None
+    # The release branch created at the release commit, if any.
+    created: str | None
+    # The version main moves to afterwards, if any.
+    next_main: str | None
+
+
+def release_plan(kind, version):
+    """Derives the whole release from its type and version. Preparation validates it before any write,
+    and publication and finalization carry out this same plan instead of deriving anything new."""
+    if kind not in RELEASE_KINDS:
+        raise ReleaseError("Release type must be experimental, core or cut-core")
+    line = version_line(version)
+    if kind == "cut-core":
+        try:
+            following = next_line_version(version)
+        except ReleaseError as error:
+            raise ReleaseError(f"A Core cut of {version} cannot move main to the next line: {error}") from error
+        return ReleasePlan(kind, version, line, False, None, f"releases/{line}", following)
+    experimental = kind == "experimental"
+    return ReleasePlan(kind, version, line, experimental,
+                       "main" if experimental else f"releases/{line}", None, None)
+
+
 class GitHub:
     def request(self, method, endpoint, data=None, file=None, missing_ok=False):
         command = ["gh", "api", "--include", "--method", method, endpoint]
@@ -346,12 +378,19 @@ def prepare_patch(github, root, environment, kind="core"):
     current = declaration.group(1)
     commit = validate_source(current, root, environment)
     candidate = next_patch_version(current)
+    plan = release_plan(kind, candidate)
     if branch == "main":
-        line = version_line(current)
-        if github.request("GET", f"{API}/git/ref/heads/releases/{line}", missing_ok=True) is not None:
-            raise ReleaseError(f"releases/{line} already exists, so main must move to the next line first; "
+        if github.request("GET", f"{API}/git/ref/heads/releases/{plan.line}", missing_ok=True) is not None:
+            raise ReleaseError(f"releases/{plan.line} already exists, so main must move to the next line first; "
                                "finish the Core cut's finalization before releasing from main")
-    require_unused_version(github, candidate, kind == "experimental")
+    require_unused_version(github, candidate, plan.prerelease)
+    if plan.next_main is not None:
+        # main's next line must be free, or no Experimental release could follow the cut.
+        try:
+            require_unused_version(github, plan.next_main, True)
+        except ReleaseError as error:
+            raise ReleaseError(f"A Core cut would move main to {plan.next_main}, but the release history "
+                               f"already reaches it: {error}") from error
     verify_branch(github.request("GET", f"{API}/git/ref/heads/{branch}"), branch, commit)
     updated = content[:declaration.start(1)] + candidate + content[declaration.end(1):]
     return candidate, commit, content, updated
@@ -500,8 +539,8 @@ def create_release_branch(github, line, commit):
     verify_branch(reference, branch, commit)
 
 
-def start_next_line(github, version, commit, base, content):
-    following = next_line_version(version)
+def start_next_line(github, plan, commit, base, content):
+    version, following = plan.version, plan.next_main
     reference = github.request("GET", f"{API}/git/ref/heads/main")
     head = reference.get("object") if isinstance(reference, dict) else None
     head = head.get("sha") if isinstance(head, dict) else None
@@ -527,24 +566,23 @@ def start_next_line(github, version, commit, base, content):
 
 
 def finalize_release(github, version, commit, base, assets, kind="core"):
-    experimental = kind == "experimental"
-    line = version_line(version)
     try:
+        plan = release_plan(kind, version)
         content = verify_candidate(github, version, commit, base)
         published = github.request("GET", f"{API}/releases/tags/v{version}")
-        identifier = verify_release(published, assets, version, False, prerelease=experimental)
+        identifier = verify_release(published, assets, version, False, prerelease=plan.prerelease)
         identities = {item["name"]: item["id"] for item in published["assets"]}
         verify_tag(github.request("GET", f"{API}/git/ref/tags/v{version}"), version, commit)
-        if not experimental and verify_release(github.request("GET", f"{API}/releases/latest"),
-                                               assets, version, False, identities) != identifier:
+        if not plan.prerelease and verify_release(github.request("GET", f"{API}/releases/latest"),
+                                                  assets, version, False, identities) != identifier:
             raise ReleaseError("Candidate is not the confirmed latest stable release")
-        if kind == "cut-core":
-            create_release_branch(github, line, commit)
-            following, moved = start_next_line(github, version, commit, base, content)
-            summary = (f"created releases/{line} at {commit} and "
+        if plan.created is not None:
+            create_release_branch(github, plan.line, commit)
+            following, moved = start_next_line(github, plan, commit, base, content)
+            summary = (f"created {plan.created} at {commit} and "
                        f"{'moved main to' if moved else 'confirmed main at'} launcher {following}")
         else:
-            branch = "main" if experimental else f"releases/{line}"
+            branch = plan.synchronized
             if fast_forward(github, branch, base, commit):
                 summary = f"synchronized {branch} to {commit}"
             else:
@@ -893,7 +931,7 @@ def verified_release_push(github, root, environment):
 
 def publish(github, version, commit, assets, signing_record=None, certificate_sha256=None,
             apple_records=None, apple_team_id=None, apple_identity=None, kind="core"):
-    experimental = kind == "experimental"
+    experimental = release_plan(kind, version).prerelease
     if signing_record is not None or certificate_sha256 is not None:
         verify_signing_record(signing_record, version, commit, assets, certificate_sha256)
     if apple_records is not None:

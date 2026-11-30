@@ -913,6 +913,32 @@ class LauncherReleaseTest(unittest.TestCase):
         output.assert_called_with(f"Published launcher 0.14.6; created releases/0.14 at {commit} "
                                   "and confirmed main at launcher 0.15.0")
 
+    def test_release_plan_fixes_every_branch_and_version_change_up_front(self):
+        self.assertEqual(release.ReleasePlan("experimental", "0.15.1", "0.15", True, "main", None, None),
+                         release.release_plan("experimental", "0.15.1"))
+        self.assertEqual(release.ReleasePlan("core", "0.14.44", "0.14", False, "releases/0.14", None, None),
+                         release.release_plan("core", "0.14.44"))
+        self.assertEqual(release.ReleasePlan("cut-core", "0.14.43", "0.14", False, None, "releases/0.14", "0.15.0"),
+                         release.release_plan("cut-core", "0.14.43"))
+        with self.assertRaisesRegex(release.ReleaseError, "next line"):
+            release.release_plan("cut-core", "0.255.2")
+        self.assertEqual("main", release.release_plan("experimental", "0.255.2").synchronized)
+        with self.assertRaises(release.ReleaseError):
+            release.release_plan("stable", "0.14.43")
+
+    def test_cut_core_rejects_an_unreachable_next_line_before_any_write(self):
+        for current, inventory in (("0.255.1", []),
+                                   (VERSION, [{"tag_name": "v0.15.2", "draft": False, "prerelease": True}]),
+                                   (VERSION, [{"tag_name": "v0.15.0", "draft": True, "prerelease": False}])):
+            with self.subTest(current=current, inventory=inventory):
+                content = f'version = "{current}"\n'
+                (self.root / "build.gradle.kts").write_text(content)
+                github = FakeBumpGitHub(content, "main")
+                github.inventory = inventory
+                with self.assertRaisesRegex(release.ReleaseError, "next line|would move main"):
+                    release.prepare_candidate(github, self.root, self.main_environment(), "cut-core")
+                self.assertTrue(all(method == "GET" for method, _, _ in github.calls))
+
     @patch("builtins.print")
     def test_cut_core_never_overwrites_a_main_that_moved_since_dispatch(self, output):
         github = FakeBumpGitHub((self.root / "build.gradle.kts").read_text(), "main")

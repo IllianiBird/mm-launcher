@@ -182,13 +182,17 @@ committed patch version (for example `0.14.5` to `0.14.6`), prepares a version-o
 exact candidate. **The release branch's version does not change during preparation or builds.** It refuses forks,
 the wrong branch for the release type, a release branch whose version belongs to another line, stale dispatches,
 existing candidate tags/releases (including drafts), and a version not newer than every release in its line.
+Every branch and version change a release makes (the branch it updates or creates, and for a Core cut the
+next-line version `main` moves to) is derived and checked during preparation, before anything is written,
+so a cut whose next line would be invalid or already used is refused up front rather than after publishing.
 While a cut's finalization hasn't moved `main` to the next line, Experimental releases from `main` are refused.
 It never runs automatically on pushes or pull requests. Major/minor version changes are otherwise explicit source changes.
 
 Fixes merged to `main` with the **Backport** label are copied to the newest `releases/*` branch by the
 `Backport merged pull requests` workflow, which opens a pull request there (a `backport <branch>` label
 names another branch). It uses `BACKPORT_APP_ID` and `BACKPORT_APP_PRIVATE_KEY` when configured, otherwise
-the Actions token, whose pull requests need CI started by hand.
+the Actions token, whose pull requests need CI started by hand. Patch pull requests are merged by hand once
+their build passes; unlike MegaMek's, the launcher's backport workflow never merges automatically.
 
 The workflow calls the ordinary native-installer CI at the captured candidate commit and
 waits for all four platforms' builds, the Flatpak build, package inspections, required headless tests,
