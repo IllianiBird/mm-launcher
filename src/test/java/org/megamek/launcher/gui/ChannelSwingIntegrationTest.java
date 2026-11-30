@@ -383,6 +383,31 @@ class ChannelSwingIntegrationTest {
 
     @Test
     @org.junit.jupiter.api.Tag("native-gui")
+    void missingMegaMekOnlyCopyDoesNotDecideTheInstallCorePackage() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(),
+                "actual Swing channel integration requires a display");
+        FakeServices services = new FakeServices(temp.resolve("missing.json"));
+        services.missingCopy = true;
+        LauncherFrame frame = SwingTestSupport.createWindow(() -> new LauncherFrame(services));
+        try {
+            SwingUtilities.invokeAndWait(frame::showWindow);
+            JButton installations = waitFor(() -> find(frame, "manageInstallationsButton"));
+            SwingUtilities.invokeAndWait(installations::doClick);
+            waitFor(() -> find(frame, "installCoreButton"));
+
+            SwingTestSupport.click(frame, "installCoreButton");
+            JDialog failure = SwingTestSupport.dialog(frame, "Could not prepare download");
+            SwingTestSupport.clickText(failure, "Cancel");
+            assertEquals("MEKHQ Core", services.plannedInstall,
+                    "a copy whose folder is gone does not decide the package, so it is MekHQ");
+        } finally {
+            services.release.countDown();
+            SwingUtilities.invokeAndWait(frame::dispose);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Tag("native-gui")
     void retiredCopyOffersNoInstallCoreWhenACoreCopyAlreadyCoversIt() throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(),
                 "actual Swing channel integration requires a display");
@@ -630,6 +655,7 @@ class ChannelSwingIntegrationTest {
         private volatile String plannedInstall;
         private volatile InstallationRecord coreCopy;
         private volatile boolean importedCopy;
+        private volatile boolean missingCopy;
 
         FakeServices(Path registry) {
             this(registry, false);
@@ -672,6 +698,17 @@ class ChannelSwingIntegrationTest {
                         preference, java.util.Map.of(), java.util.Map.of(record.id(),
                         new InstallationStatus(preference, null, false, false, null,
                                 ImportedCopyAdoptionService.Availability.TRUE_IMPORTED, false)));
+            }
+            if (missingCopy) {
+                RegistryData data = new RegistryData(
+                        org.megamek.launcher.registry.RegistryStore.SCHEMA,
+                        record.id(), List.of(record));
+                return new HomeState(data, record, inspection, null, null, false,
+                        preference, java.util.Map.of(), java.util.Map.of(record.id(),
+                        new InstallationStatus(preference, null, false, false,
+                                "installation folder not found",
+                                ImportedCopyAdoptionService.Availability.INCOMPLETE, false,
+                                true)));
             }
             if (coreCopy != null) {
                 RegistryData data = new RegistryData(

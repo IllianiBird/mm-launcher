@@ -2060,13 +2060,18 @@ public final class LauncherFrame extends JFrame {
 
     /**
      * The Core package to offer from the Installations header, or {@code null} once any present
-     * copy follows Core. The package covers every program the registered copies provide.
+     * copy follows Core. The package covers every program the present registered copies provide;
+     * a copy whose folder is gone does not count, so with no present copies it is MekHQ.
      */
     private OfficialRepository coreInstallRepository() {
         Set<String> keys = new java.util.HashSet<>();
         for (InstallationRecord record : state.registry().installations()) {
             LauncherServices.InstallationStatus status = installationLocalStatus(record);
-            if (status != null && !status.missing() && hasFixedChannel(status)
+            boolean isPresent = status != null && !status.missing();
+            if (!isPresent) {
+                continue;
+            }
+            if (hasFixedChannel(status)
                     && status.channelPreference().preference().channel() == FollowChannel.CORE) {
                 return null;
             }

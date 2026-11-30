@@ -335,7 +335,8 @@ repair, or uninstall action, and is never shown as managed setup needing repair.
 While no registered, present copy follows Core, the Installations header shows **Install Core** as
 the primary (highlighted) action, left of **Install another version**. It starts the normal Core
 install as a new copy at the default Core destination for the package that covers the registered
-programs (MegaMek only, MegaMekLab only, otherwise MekHQ); existing copies are not changed. Each
+programs (MegaMek only, MegaMekLab only, otherwise MekHQ); existing copies are not changed. A copy
+whose folder is gone does not count toward that choice, so with no present copies it is MekHQ. Each
 card lists its **Preferred for …** marker directly under the name, above the release line.
 
 Download bars paint percentage only, with localized human-readable byte detail below. Extraction

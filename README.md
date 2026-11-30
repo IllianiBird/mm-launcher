@@ -768,7 +768,7 @@ whose version is older than the first Core release (0.51.01), are marked **Legac
 update actions, and no migration: the old copy is never updated. While no Core copy is
 installed, the Installations header shows a highlighted **Install Core** button first, which
 starts the normal Core install as a new copy in its own folder and leaves existing copies
-unchanged. The "Preferred for" line sits directly under each card's name. Imported
+unchanged. A copy whose folder is gone does not decide which package it installs. The "Preferred for" line sits directly under each card's name. Imported
 folders receive no channel sidecar or ownership receipt unless the separate exact-ancestor
 adoption succeeds. A check reads canonical channel and exact release metadata
 only; it downloads no package and changes no installed files. If an update is recommended,
