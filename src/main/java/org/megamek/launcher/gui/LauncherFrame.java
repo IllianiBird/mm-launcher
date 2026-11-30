@@ -1408,15 +1408,16 @@ public final class LauncherFrame extends JFrame {
                 I18n.getTextAt(BUNDLE, "LauncherFrame.importExistingInstallation"),
                 "manageAddExistingButton");
         importExisting.addActionListener(event -> chooseExisting());
-        if (offersInstallCore()) {
+        OfficialRepository coreRepository = coreInstallRepository();
+        if (coreRepository != null) {
             JButton installCore = new FirstLaunchButton(
                     I18n.getTextAt(BUNDLE, "LauncherFrame.installCore"), "installCoreButton",
                     true, guiScale, FirstLaunchButton.Size.SMALL);
             installCore.getAccessibleContext().setAccessibleDescription(
                     I18n.getFormattedTextAt(BUNDLE, "LauncherFrame.installCoreDescription",
-                            displayProduct(OfficialRepository.MEKHQ.key())));
+                            displayProduct(coreRepository.key())));
             installCore.addActionListener(event ->
-                    prepareNormalInstall(OfficialRepository.MEKHQ, FollowChannel.CORE, null));
+                    prepareNormalInstall(coreRepository, FollowChannel.CORE, null));
             topActions.add(installCore);
             topActions.add(Box.createHorizontalStrut(guiScale.space("md")));
         }
@@ -2049,29 +2050,27 @@ public final class LauncherFrame extends JFrame {
     }
 
     /**
-     * Whether the Installations header offers Install Core. It always installs the MekHQ suite,
-     * which holds all three programs, so it stays offered until a present Core copy has MekHQ.
-     * A MegaMek-only or MegaMekLab-only Core copy does not hide it.
+     * The Core package to offer from the Installations header, or {@code null} once any present
+     * copy follows Core. The package covers every program the present registered copies provide;
+     * a copy whose folder is gone does not count, so with no present copies it is MekHQ.
      */
-    private boolean offersInstallCore() {
+    private OfficialRepository coreInstallRepository() {
+        Set<String> keys = new java.util.HashSet<>();
         for (InstallationRecord record : state.registry().installations()) {
             LauncherServices.InstallationStatus status = installationLocalStatus(record);
-            boolean isPresentCoreCopy = status != null && !status.missing() && hasFixedChannel(status)
-                    && status.channelPreference().preference().channel() == FollowChannel.CORE;
-            if (isPresentCoreCopy && hasMekHq(record)) {
-                return false;
+            boolean isPresent = status != null && !status.missing();
+            if (!isPresent) {
+                continue;
             }
-        }
-        return true;
-    }
-
-    private static boolean hasMekHq(InstallationRecord record) {
-        for (Product product : record.products()) {
-            if (product.key().equals(OfficialRepository.MEKHQ.key())) {
-                return true;
+            if (hasFixedChannel(status)
+                    && status.channelPreference().preference().channel() == FollowChannel.CORE) {
+                return null;
             }
+            record.products().forEach(product -> keys.add(product.key()));
         }
-        return false;
+        if (keys.equals(Set.of("megamek"))) return OfficialRepository.MEGAMEK;
+        if (keys.equals(Set.of("lab"))) return OfficialRepository.LAB;
+        return OfficialRepository.MEKHQ;
     }
     private static boolean trueImported(LauncherServices.InstallationStatus local) {
         return local != null
