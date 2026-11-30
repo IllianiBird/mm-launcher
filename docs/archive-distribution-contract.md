@@ -334,7 +334,11 @@ These are one-time owner actions in the Azure portal; this repository does not p
 4. Grant that application the **Artifact Signing Certificate Profile Signer** role on the
    certificate profile (or the account). It needs no other role and no subscription access.
 5. In GitHub, create the `windows-signing` environment and limit its deployment branches to
-   `main`. Only jobs in that environment can obtain a token Azure accepts.
+   `main` (Experimental releases, Core cuts and rehearsals) and `releases/*` (Core hotfixes).
+   Only jobs in that environment can obtain a token Azure accepts.
+
+Both Core and Experimental releases are signed with the same certificate profile, so they share
+one publisher name and one SmartScreen reputation.
 
 #### Repository Actions variables
 

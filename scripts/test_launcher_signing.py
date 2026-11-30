@@ -164,7 +164,7 @@ class LauncherSigningTest(unittest.TestCase):
                 self.destination.rmdir()
 
     def test_unknown_staging_modes_cannot_silently_preserve_unsigned_assets(self):
-        for mode in ("signpath", "unexpected-mode"):
+        for mode in ("Azure", "unexpected-mode"):
             with self.subTest(mode=mode), self.assertRaises(release.ReleaseError):
                 self.prepare(mode)
             self.assertFalse(self.destination.exists())
@@ -183,7 +183,7 @@ class LauncherSigningTest(unittest.TestCase):
         with self.assertRaises(release.ReleaseError):
             release.verify_signing_record(original, VERSION, COMMIT, assets, "Someone Else")
         for key, value in (
-                ("schema_version", 1), ("schema_version", True), ("provider", "signpath"),
+                ("schema_version", 1), ("schema_version", True), ("provider", "other-provider"),
                 ("publisher", "Someone Else"), ("issuer", "Self-signed test CA"), ("issuer", None),
                 ("version", "0.14.99"), ("commit", "b" * 40), ("signature_status", "NotTrusted"),
                 ("timestamped", False), ("timestamped", "true"), ("files", []),
@@ -233,7 +233,6 @@ class LauncherSigningTest(unittest.TestCase):
         self.assertIn(f"Authenticode-signed and timestamped by {PUBLISHER} through Azure Artifact Signing",
                       github.release["body"])
         self.assertIn("Linux/macOS installers remain unsigned", github.release["body"])
-        self.assertNotIn("SignPath", github.release["body"])
 
     def test_enabled_publish_record_and_finalize_require_evidence_before_remote_work(self):
         self.prepare()
