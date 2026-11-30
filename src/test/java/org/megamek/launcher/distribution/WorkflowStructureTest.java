@@ -333,6 +333,12 @@ class WorkflowStructureTest {
         assertTrue(gradle.contains("signFiles(listOf(packed))"), "the folder-picker custom action must be signed");
         assertTrue(gradle.indexOf("upgradeRemovalScript.get()") < gradle.indexOf("signFiles(listOf(generated))"),
                 "the MSI must be signed after its last edit");
+        String normalizedGradle = gradle.replace("\r\n", "\n");
+        assertTrue(normalizedGradle.contains("abstract val signingIdentity: Property<String>")
+                        && normalizedGradle.contains("\"AZURE_SIGNING_PROFILE\"")
+                        && normalizedGradle.contains(
+                                "@get:InputFile\n    @get:PathSensitive(PathSensitivity.NONE)\n    abstract val signingScript"),
+                "a new signing identity or signing script must invalidate previously signed outputs");
     }
 
     @Test

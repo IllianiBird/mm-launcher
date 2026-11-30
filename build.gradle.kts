@@ -253,7 +253,13 @@ abstract class WindowsSigningTask : DefaultTask() {
     @get:Input
     abstract val windowsSigning: Property<Boolean>
 
-    @get:Internal
+    // Endpoint, account and profile, so changing the signing identity re-signs instead
+    // of reusing outputs signed by the previous one. Empty when signing is off.
+    @get:Input
+    abstract val signingIdentity: Property<String>
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
     abstract val signingScript: RegularFileProperty
 
     @get:Inject
@@ -1478,8 +1484,14 @@ val windowsSigningEnabled = providers.gradleProperty("windowsSigning").map {
     check(it == "azure") { "windowsSigning must be 'azure' when set, not '$it'." }
     true
 }.orElse(false)
+val windowsSigningIdentity = listOf("AZURE_SIGNING_ENDPOINT", "AZURE_SIGNING_ACCOUNT", "AZURE_SIGNING_PROFILE")
+    .map { name -> providers.environmentVariable(name).map { it.trim() }.orElse("") }
+    .reduce { left, right -> left.zip(right) { a, b -> "$a|$b" } }
 tasks.withType<WindowsSigningTask>().configureEach {
     windowsSigning.set(windowsSigningEnabled)
+    signingIdentity.set(windowsSigningEnabled.flatMap { enabled ->
+        if (enabled) windowsSigningIdentity else providers.provider { "" }
+    })
     signingScript.set(layout.projectDirectory.file("scripts/sign_launcher_windows.ps1"))
 }
 
