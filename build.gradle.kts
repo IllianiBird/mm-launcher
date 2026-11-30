@@ -247,7 +247,53 @@ abstract class LinkPortableRuntime : DefaultTask() {
     }
 }
 
-abstract class WindowsInstallerMsi : DefaultTask() {
+// Windows packaging step that can Authenticode-sign what it produces through
+// Azure Artifact Signing (-PwindowsSigning=azure, see scripts/sign_launcher_windows.ps1).
+abstract class WindowsSigningTask : DefaultTask() {
+    @get:Input
+    abstract val windowsSigning: Property<Boolean>
+
+    // Endpoint, account and profile, so changing the signing identity re-signs instead
+    // of reusing outputs signed by the previous one. Empty when signing is off.
+    @get:Input
+    abstract val signingIdentity: Property<String>
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val signingScript: RegularFileProperty
+
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    protected fun signFiles(files: List<File>, unsignedOnly: Boolean = false) {
+        if (!windowsSigning.get()) {
+            return
+        }
+        // jpackage leaves its launcher read-only, which signtool cannot rewrite.
+        files.forEach { it.setWritable(true) }
+        execOperations.exec {
+            executable = "powershell.exe"
+            // A pwsh parent's module path makes Windows PowerShell load incompatible core modules.
+            environment.keys.removeIf { it.equals("PSModulePath", ignoreCase = true) }
+            val windows = System.getenv("SystemRoot") ?: "C:\\Windows"
+            val programs = System.getenv("ProgramFiles") ?: "C:\\Program Files"
+            environment("PSModulePath",
+                "$programs\\WindowsPowerShell\\Modules;$windows\\system32\\WindowsPowerShell\\v1.0\\Modules")
+            args(
+                "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                "-File", signingScript.get().asFile.absolutePath
+            )
+            if (unsignedOnly) {
+                args("-UnsignedOnly")
+            }
+            args(files.map { it.absolutePath })
+        }
+    }
+}
+
+// The launcher executable and its bundled runtime, built separately from the MSI
+// so the executable can be signed before WiX packages it.
+abstract class WindowsAppImage : WindowsSigningTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val inputDirectory: DirectoryProperty
@@ -255,6 +301,87 @@ abstract class WindowsInstallerMsi : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val iconFile: RegularFileProperty
+
+    @get:Internal
+    abstract val jpackageExecutable: RegularFileProperty
+
+    @get:Input
+    abstract val mainJarFileName: Property<String>
+
+    @get:Input
+    abstract val appVersion: Property<String>
+
+    // jpackage writes the image into "<outputDirectory>/MegaMek Launcher".
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:Inject
+    abstract val fileSystemOperations: FileSystemOperations
+
+    @TaskAction
+    fun packageAppImage() {
+        check(OperatingSystem.current().isWindows) {
+            "The Windows app image can only be built on Windows."
+        }
+        val icon = iconFile.get().asFile
+        check(icon.isFile) { "The Windows installer icon is missing at ${icon.absolutePath}." }
+        val jpackage = jpackageExecutable.get().asFile
+        check(jpackage.isFile) {
+            "jpackage was not found next to the configured Java toolchain at $jpackage."
+        }
+        val destination = outputDirectory.get().asFile
+        // jpackage refuses to overwrite an existing app image.
+        fileSystemOperations.delete { delete(destination) }
+        destination.mkdirs()
+        execOperations.exec {
+            executable = jpackage.absolutePath
+            args(
+                "--verbose",
+                "--type", "app-image",
+                "--input", inputDirectory.get().asFile.absolutePath,
+                "--dest", destination.absolutePath,
+                "--name", "MegaMek Launcher",
+                "--app-version", appVersion.get(),
+                "--vendor", "MegaMek",
+                "--copyright", "MegaMek",
+                "--description", "MegaMek Launcher graphical desktop launcher",
+                "--main-jar", mainJarFileName.get(),
+                "--main-class", "org.megamek.launcher.DesktopLauncher",
+                // Java4Shell: disable the vulnerable x86-64 Base64 intrinsic in the launcher JVM.
+                "--java-options", "-XX:-UseBASE64Intrinsics",
+                "--icon", icon.absolutePath,
+                // Games launched from the bundled JVM need modules beyond the launcher's own set.
+                "--add-modules", "ALL-MODULE-PATH",
+                // Keep bin/java.exe for the launcher to run games with the bundled runtime.
+                "--jlink-options", "--strip-debug --no-header-files --no-man-pages"
+            )
+        }
+        val image = File(destination, "MegaMek Launcher")
+        check(File(image, "MegaMek Launcher.exe").isFile) {
+            "jpackage did not produce ${image.absolutePath}\\MegaMek Launcher.exe."
+        }
+        check(File(image, "runtime/bin/java.exe").isFile) {
+            "The app image runtime must contain bin/java.exe for launched games."
+        }
+        // Always sign the launcher, even if jpackage left a broken template signature on it.
+        val launcher = File(image, "MegaMek Launcher.exe")
+        signFiles(listOf(launcher))
+        // Runtime binaries keep their vendor signature; any without one are signed with ours,
+        // and the signing script logs how many.
+        signFiles(
+            image.walkTopDown()
+                .filter { it.isFile && it != launcher && it.extension.lowercase() in setOf("exe", "dll") }
+                .toList(),
+            unsignedOnly = true
+        )
+    }
+}
+
+abstract class WindowsInstallerMsi : WindowsSigningTask() {
+    // The "MegaMek Launcher" directory produced by WindowsAppImage.
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val appImageDirectory: DirectoryProperty
 
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -276,9 +403,6 @@ abstract class WindowsInstallerMsi : DefaultTask() {
     abstract val jpackageExecutable: RegularFileProperty
 
     @get:Input
-    abstract val mainJarFileName: Property<String>
-
-    @get:Input
     abstract val appVersion: Property<String>
 
     @get:Input
@@ -286,9 +410,6 @@ abstract class WindowsInstallerMsi : DefaultTask() {
 
     @get:OutputFile
     abstract val installerFile: RegularFileProperty
-
-    @get:Inject
-    abstract val execOperations: ExecOperations
 
     @TaskAction
     fun packageInstaller() {
@@ -301,17 +422,19 @@ abstract class WindowsInstallerMsi : DefaultTask() {
                 "${wix.absolutePath}. Download wix314-binaries.zip from " +
                 "https://github.com/wixtoolset/wix3/releases and extract it there."
         }
-        val icon = iconFile.get().asFile
-        check(icon.isFile) { "The Windows installer icon is missing at ${icon.absolutePath}." }
         val jpackage = jpackageExecutable.get().asFile
         check(jpackage.isFile) {
             "jpackage was not found next to the configured Java toolchain at $jpackage."
         }
+        val appImage = appImageDirectory.get().asFile
+        check(File(appImage, "MegaMek Launcher.exe").isFile) {
+            "The Windows app image is missing at ${appImage.absolutePath}."
+        }
 
         val installer = installerFile.get().asFile
-        val destination = inputDirectory.get().asFile.parentFile
+        val destination = appImage.parentFile.parentFile
         destination.mkdirs()
-        // --input is a sibling within this directory; never delete the destination tree.
+        // The app image lives within this directory; never delete the destination tree.
         // Remove only the previous MSI so jpackage cannot reuse or reject an existing output.
         check(!installer.exists() || installer.delete()) {
             "Could not remove previous Windows installer at ${installer.absolutePath}."
@@ -326,23 +449,16 @@ abstract class WindowsInstallerMsi : DefaultTask() {
                 // Surface WiX light diagnostics on CI failures instead of only its exit code.
                 "--verbose",
                 "--type", "msi",
-                "--input", inputDirectory.get().asFile.absolutePath,
+                // Packages the already-signed image as is; launcher and runtime
+                // options belong to WindowsAppImage.
+                "--app-image", appImage.absolutePath,
                 "--dest", destination.absolutePath,
                 "--name", "MegaMek Launcher",
                 "--app-version", appVersion.get(),
                 "--vendor", "MegaMek",
                 "--copyright", "MegaMek",
                 "--description", "MegaMek Launcher graphical desktop launcher",
-                "--main-jar", mainJarFileName.get(),
-                "--main-class", "org.megamek.launcher.DesktopLauncher",
-                // Java4Shell: disable the vulnerable x86-64 Base64 intrinsic in the launcher JVM.
-                "--java-options", "-XX:-UseBASE64Intrinsics",
-                "--icon", icon.absolutePath,
                 "--resource-dir", wixResources.get().asFile.absolutePath,
-                // Games launched from the bundled JVM need modules beyond the launcher's own set.
-                "--add-modules", "ALL-MODULE-PATH",
-                // Keep bin/java.exe for the launcher to run games with the bundled runtime.
-                "--jlink-options", "--strip-debug --no-header-files --no-man-pages",
                 "--win-per-user-install",
                 // Keep installer-owned files away from %LOCALAPPDATA%\MegaMek Launcher
                 // (the mutable registry and its sidecars).
@@ -368,6 +484,8 @@ abstract class WindowsInstallerMsi : DefaultTask() {
                 "-Msi", generated.absolutePath
             )
         }
+        // Sign last: the upgrade-removal edit above would invalidate an earlier signature.
+        signFiles(listOf(generated))
         installer.parentFile.mkdirs()
         Files.move(generated.toPath(), installer.toPath())
     }
@@ -375,7 +493,7 @@ abstract class WindowsInstallerMsi : DefaultTask() {
 
 // Builds the installer's folder-picker custom action (C# via WiX DTF) so the MSI can
 // show the standard Windows folder dialog, which native MSI dialogs cannot.
-abstract class WindowsInstallerFolderPicker : DefaultTask() {
+abstract class WindowsInstallerFolderPicker : WindowsSigningTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val sourceDirectory: DirectoryProperty
@@ -385,9 +503,6 @@ abstract class WindowsInstallerFolderPicker : DefaultTask() {
 
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
-
-    @get:Inject
-    abstract val execOperations: ExecOperations
 
     @TaskAction
     fun buildCustomAction() {
@@ -434,6 +549,8 @@ abstract class WindowsInstallerFolderPicker : DefaultTask() {
             )
         }
         check(packed.isFile) { "MakeSfxCA did not produce ${packed.absolutePath}." }
+        // Windows Installer extracts and runs this DLL during installation.
+        signFiles(listOf(packed))
     }
 }
 
@@ -1365,6 +1482,23 @@ val macInstallerAppVersion = windowsInstallerAppVersion.split(".").let { compone
     "${Math.addExact(components[0].toInt(), 1)}.${components[1]}.${components[2]}"
 }
 
+// -PwindowsSigning=azure signs the launcher executable, the installer custom action and
+// the MSI through Azure Artifact Signing; see the "Windows signing" section of README.md.
+val windowsSigningEnabled = providers.gradleProperty("windowsSigning").map {
+    check(it == "azure") { "windowsSigning must be 'azure' when set, not '$it'." }
+    true
+}.orElse(false)
+val windowsSigningIdentity = listOf("AZURE_SIGNING_ENDPOINT", "AZURE_SIGNING_ACCOUNT", "AZURE_SIGNING_PROFILE")
+    .map { name -> providers.environmentVariable(name).map { it.trim() }.orElse("") }
+    .reduce { left, right -> left.zip(right) { a, b -> "$a|$b" } }
+tasks.withType<WindowsSigningTask>().configureEach {
+    windowsSigning.set(windowsSigningEnabled)
+    signingIdentity.set(windowsSigningEnabled.flatMap { enabled ->
+        if (enabled) windowsSigningIdentity else providers.provider { "" }
+    })
+    signingScript.set(layout.projectDirectory.file("scripts/sign_launcher_windows.ps1"))
+}
+
 val windowsInstallerFolderPicker =
     tasks.register<WindowsInstallerFolderPicker>("windowsInstallerFolderPicker") {
         group = "distribution"
@@ -1374,25 +1508,34 @@ val windowsInstallerFolderPicker =
         outputDirectory.set(layout.buildDirectory.dir("windows-installer-folder-picker"))
     }
 
-val windowsInstallerMsi = tasks.register<WindowsInstallerMsi>("windowsInstallerMsi") {
-    group = "distribution"
-    description = "Builds the per-user Windows MSI installer with a bundled Java runtime via jpackage."
-    dependsOn(stageWindowsInstallerInput, verifyBundledJava)
+val windowsJpackage = project.extensions
+    .getByType(JavaToolchainService::class.java)
+    .launcherFor(java.toolchain)
+    .map { File(it.executablePath.asFile.parentFile, "jpackage.exe") }
 
-    val toolchainLauncher = project.extensions
-        .getByType(JavaToolchainService::class.java)
-        .launcherFor(java.toolchain)
-    wixBinaryDirectory.set(layout.projectDirectory.dir(".tools/wix314"))
-    jpackageExecutable.set(layout.file(toolchainLauncher.map {
-        File(it.executablePath.asFile.parentFile, "jpackage.exe")
-    }))
+val windowsAppImage = tasks.register<WindowsAppImage>("windowsAppImage") {
+    group = "distribution"
+    description = "Builds the Windows launcher app image with a bundled Java runtime via jpackage."
+    dependsOn(stageWindowsInstallerInput, verifyBundledJava)
+    jpackageExecutable.set(layout.file(windowsJpackage))
     mainJarFileName.set(tasks.named<Jar>("jar").flatMap { it.archiveFileName })
     inputDirectory.set(windowsInstallerInputDirectory)
+    appVersion.set(windowsInstallerAppVersion)
+    // Borrowed from the MegaMek project icon until a dedicated launcher icon exists.
+    iconFile.set(layout.projectDirectory.file("src/distribution/windows/icon.ico"))
+    outputDirectory.set(layout.buildDirectory.dir("packaging/windows-installer/app-image"))
+    outputs.cacheIf { false }
+}
+
+val windowsInstallerMsi = tasks.register<WindowsInstallerMsi>("windowsInstallerMsi") {
+    group = "distribution"
+    description = "Builds the per-user Windows MSI installer from the Windows app image via jpackage."
+    wixBinaryDirectory.set(layout.projectDirectory.dir(".tools/wix314"))
+    jpackageExecutable.set(layout.file(windowsJpackage))
+    appImageDirectory.set(windowsAppImage.flatMap { it.outputDirectory.dir("MegaMek Launcher") })
     installerFile.set(distributionsDirectory.map { it.file(windowsInstallerFileName) })
     appVersion.set(windowsInstallerAppVersion)
     upgradeCode.set(windowsInstallerUpgradeCode)
-    // Borrowed from the MegaMek project icon until a dedicated launcher icon exists.
-    iconFile.set(layout.projectDirectory.file("src/distribution/windows/icon.ico"))
     wixResources.set(layout.projectDirectory.dir("src/distribution/windows/msi"))
     customActionDirectory.set(windowsInstallerFolderPicker.flatMap { it.outputDirectory })
     upgradeRemovalScript.set(

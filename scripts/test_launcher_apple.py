@@ -18,7 +18,7 @@ import launcher_apple as apple
 import launcher_release as release
 import launcher_signing as staging
 from test_launcher_release import COMMIT, ENVIRONMENT, VERSION, FakeCiGitHub, FakeGitHub
-from test_launcher_signing import CERTIFICATE
+from test_launcher_signing import PUBLISHER
 
 
 TEAM = "A1B2C3D4E5"
@@ -532,22 +532,22 @@ class AppleReleaseTest(unittest.TestCase):
     @patch("builtins.print")
     def test_windows_and_apple_signing_can_be_enabled_independently_or_together(self, output):
         records = [self.complete(platform) for platform in release.APPLE_PLATFORMS]
-        msi = self.assets / f"MegaMek-Launcher-{VERSION}-windows-x64.msi"
-        original = release.digest(msi)
-        msi.write_bytes(msi.read_bytes() + b"\nsigned MSI")
-        msi.with_name(msi.name + ".sha256").write_text(f"{release.digest(msi)}  {msi.name}\n")
-        windows = {"schema_version": 1, "name": msi.name, "version": VERSION, "commit": COMMIT,
-                   "unsigned_sha256": original, "sha256": release.digest(msi), "size": msi.stat().st_size,
-                   "certificate_sha256": CERTIFICATE, "signature_status": "Valid", "timestamped": True}
+        files = []
+        for suffix in release.WINDOWS_SIGNED_INSTALLERS:
+            file = self.assets / f"MegaMek-Launcher-{VERSION}-{suffix}"
+            files.append({"name": file.name, "size": file.stat().st_size, "sha256": release.digest(file)})
+        windows = {"schema_version": 2, "provider": "azure-artifact-signing", "publisher": PUBLISHER,
+                   "issuer": "Microsoft ID Verified CS EOC CA 01", "version": VERSION, "commit": COMMIT,
+                   "signature_status": "Valid", "timestamped": True, "files": files}
         for use_windows in (False, True):
             for use_apple in (False, True):
                 github = FakeGitHub()
                 release.publish(github, VERSION, COMMIT, release.validate_files(self.assets, VERSION),
-                                windows if use_windows else None, CERTIFICATE if use_windows else None,
+                                windows if use_windows else None, PUBLISHER if use_windows else None,
                                 records if use_apple else None, TEAM if use_apple else None,
                                 IDENTITY if use_apple else None)
                 body = github.release["body"]
-                self.assertEqual(use_windows, "SignPath" in body)
+                self.assertEqual(use_windows, "Azure Artifact Signing" in body)
                 self.assertEqual(use_apple, "notarized by Apple and stapled" in body)
                 self.assertNotIn("Linux installers are signed", body)
 

@@ -11,6 +11,28 @@ on:
         required: false
         type: string
         default: ""
+      windows_signing:
+        description: "Sign the Windows MSI with Azure Artifact Signing (official releases only)"
+        type: boolean
+        default: false
+      azure_client_id:
+        type: string
+        default: ""
+      azure_tenant_id:
+        type: string
+        default: ""
+      azure_signing_endpoint:
+        type: string
+        default: ""
+      azure_signing_account:
+        type: string
+        default: ""
+      azure_signing_profile:
+        type: string
+        default: ""
+      windows_publisher:
+        type: string
+        default: ""
       apple_signing:
         description: "Enable Apple signing only for an official release candidate"
         type: boolean
@@ -47,7 +69,7 @@ on:
       - ".github/workflows/launcher-archives.yml"
       - ".github/workflows/launcher-release.yml"
       - ".github/workflows/launcher-gui-smoke.yml"
-      - ".github/workflows/launcher-test-signing.yml"
+      - ".github/workflows/launcher-windows-signing-rehearsal.yml"
       - ".github/workflows/launcher-apple-rehearsal.yml"
       - ".github/workflows/launcher-apple-notary-status.yml"
       - "build.gradle.kts"
@@ -62,7 +84,7 @@ on:
       - ".github/workflows/launcher-archives.yml"
       - ".github/workflows/launcher-release.yml"
       - ".github/workflows/launcher-gui-smoke.yml"
-      - ".github/workflows/launcher-test-signing.yml"
+      - ".github/workflows/launcher-windows-signing-rehearsal.yml"
       - ".github/workflows/launcher-apple-rehearsal.yml"
       - ".github/workflows/launcher-apple-notary-status.yml"
       - "build.gradle.kts"
@@ -120,6 +142,11 @@ jobs:
             os: macos-15
             extensions: pkg
     runs-on: ${{ matrix.os }}
+    # Only a signing Windows build enters the environment Azure trusts for OIDC sign-in.
+    environment: ${{ matrix.id == 'windows-x64' && inputs.windows_signing && 'windows-signing' || '' }}
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 45
     env:
       SOURCE_COMMIT: ${{ inputs.source_commit || github.sha }}
@@ -157,10 +184,38 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y rpm fakeroot
 
+      - name: Sign in to Azure for release signing (OIDC, no stored secret)
+        if: runner.os == 'Windows' && inputs.windows_signing
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ inputs.azure_client_id }}
+          tenant-id: ${{ inputs.azure_tenant_id }}
+          allow-no-subscriptions: true
+
+      - name: Install the .NET 10 runtime for the Artifact Signing client
+        if: runner.os == 'Windows' && inputs.windows_signing
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install verified Windows signing tools
+        if: runner.os == 'Windows' && inputs.windows_signing
+        shell: pwsh
+        # Pinned nuget.org packages, SHA-256 checked by the script before extraction.
+        run: ./scripts/install_windows_signing.ps1
+
       - name: Build Windows installer (never install)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\gradlew.bat "-PbuildIdentifier=$env:SOURCE_COMMIT" buildWindowsInstaller
+        env:
+          WINDOWS_SIGNING_ENABLED: ${{ inputs.windows_signing }}
+          AZURE_SIGNING_ENDPOINT: ${{ inputs.azure_signing_endpoint }}
+          AZURE_SIGNING_ACCOUNT: ${{ inputs.azure_signing_account }}
+          AZURE_SIGNING_PROFILE: ${{ inputs.azure_signing_profile }}
+        run: |
+          $signing = @()
+          if ($env:WINDOWS_SIGNING_ENABLED -eq 'true') { $signing = @('-PwindowsSigning=azure') }
+          .\gradlew.bat "-PbuildIdentifier=$env:SOURCE_COMMIT" @signing buildWindowsInstaller
 
       - name: Build Linux installers and portable archive (never install)
         if: runner.os == 'Linux'
@@ -423,6 +478,28 @@ jobs:
               }
             }
           }
+
+      - name: Verify the Windows publisher signatures before upload
+        if: runner.os == 'Windows' && inputs.windows_signing
+        shell: pwsh
+        env:
+          WINDOWS_PUBLISHER: ${{ inputs.windows_publisher }}
+        run: |
+          $msi = @(Get-ChildItem build/distributions -File -Filter 'MegaMek-Launcher-*-windows-x64.msi')
+          if ($msi.Count -ne 1) { throw 'Expected exactly one Windows MSI.' }
+          $version = [regex]::Match($msi[0].Name, '^MegaMek-Launcher-([0-9]+\.[0-9]+\.[0-9]+)-').Groups[1].Value
+          ./scripts/verify_launcher_windows_signature.ps1 -Version $version -Commit $env:SOURCE_COMMIT `
+            -Publisher $env:WINDOWS_PUBLISHER -Verification build/windows-verification/windows-x64.json
+
+      - name: Retain the Windows signing verification record
+        if: runner.os == 'Windows' && inputs.windows_signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-windows-verification-${{ matrix.id }}
+          path: build/windows-verification/windows-x64.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
 
       - name: Upload native installers and SHA-256 files only
         uses: actions/upload-artifact@v4

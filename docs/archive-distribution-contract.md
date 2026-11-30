@@ -273,150 +273,131 @@ to publish and to upgrade an older Windows MSI installation.
 
 ### Optional Windows signing
 
-The production integration remains disabled until service configuration and live verification.
-The initial scope is the **Windows launcher MSI only**, not game archives, Linux/macOS installers
-or notarization. Ordinary PR, main-push and manual native CI builds remain unsigned and do not
-read SignPath secrets. Only the official manually dispatched release workflow can submit
-production signing; a separate manual onboarding workflow submits test-signing only.
+Windows signing uses [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/)
+(formerly Trusted Signing). The scope is the **Windows launcher MSI only**, not game archives, the
+portable Windows archive or Linux/macOS installers. Ordinary PR, main-push and manual native CI
+builds stay unsigned and never sign in to Azure. Only the official manually dispatched release
+workflow signs release assets; a separate manual rehearsal signs test-only builds.
 
-Leave `LAUNCHER_SIGNING_ENABLED` unset or exactly `false` until the account is approved and
-configured. The disabled path preserves all seven installer/archive/Flatpak and checksum pairs byte-for-byte and
-needs no SignPath account or token. Any other nonempty value except exactly `true` is an error,
-not permission to fall back to unsigned publication.
+Leave `LAUNCHER_SIGNING_ENABLED` unset or exactly `false` until a release should be signed. The
+disabled path preserves all seven installer/archive/Flatpak and checksum pairs byte-for-byte and
+needs no Azure configuration. Any other nonempty value except exactly `true` is an error, not
+permission to fall back to unsigned publication.
 
-After approval, configure these repository Actions settings:
+#### What gets signed
 
-| Setting | Kind | Value |
-| --- | --- | --- |
-| `LAUNCHER_SIGNING_ENABLED` | Variable | `true` only when explicitly activating production signing |
-| `SIGNPATH_ORGANIZATION_ID` | Variable | Organization UUID provided by SignPath |
-| `SIGNPATH_PROJECT_SLUG` | Variable | Approved launcher project slug |
-| `SIGNPATH_SIGNING_POLICY_SLUG` | Variable | Approved production signing policy slug |
-| `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` | Variable | Approved Windows MSI artifact configuration slug |
-| `SIGNPATH_CERTIFICATE_SHA256` | Variable | 64 hexadecimal digits: SHA-256 of the approved signing certificate's DER bytes, **not** its usual SHA-1 thumbprint or an MSI checksum |
-| `SIGNPATH_API_TOKEN` | Secret | Submitter token scoped to the approved project/policy, not an approver/admin token |
+The Windows job of the native installer workflow builds with `-PwindowsSigning=azure`, which signs
+while Gradle builds:
 
-Slugs must contain 1-100 ASCII letters/digits, underscores, dots or hyphens and start with a
-letter/digit. Preparation validates all required values and captures public configuration before
-creating a candidate. The token is required only for enabled signing and is never exported in
-job outputs. Configuration changes during a run do not change its captured policy or certificate
-pin. Coordinate certificate rotation with the configured policy and pin before the next release;
-an unexpected certificate blocks publication.
+1. The app image's `MegaMek Launcher.exe`. jpackage builds the app image separately
+   (`windowsAppImage`) so the launcher is signed before WiX packages it. The launcher is always
+   signed, whatever signature state jpackage left it in. Bundled runtime binaries keep their
+   vendor signature; any that have none are signed with ours, and the build log and verifier
+   report how many (none with the current Temurin runtime).
+2. The `LauncherFolderPicker.CA.dll` folder-picker custom action embedded in the MSI.
+3. The MSI, after the upgrade-removal scheduling edit, so nothing changes it afterwards.
 
-The SignPath project must trust only this official release workflow and its GitHub-hosted builds.
-Review the origin rules with SignPath: the workflow is dispatched from main, but all installer
-checkouts use the separately verified version-only candidate, not the triggering `github.sha`.
-The submitted v4 Actions artifact is a ZIP containing exactly the original tested Windows MSI;
-configure that ZIP/MSI shape and permitted product/version metadata, not arbitrary executable
-signing. Configure trusted signing approvers and the required manual authorization according to
-the Foundation policy. This adds no separate GitHub draft-review stage or requirement for a
-different person to approve. Do not configure an unapproved/test certificate for public releases.
+Every signature uses SHA-256 and the `http://timestamp.acs.microsoft.com` timestamp server.
+Artifact Signing certificates are valid for only three days, so the timestamp is what keeps a
+signature valid. `scripts/sign_launcher_windows.ps1` calls a pinned Windows SDK `signtool` with
+the pinned Artifact Signing client (`scripts/install_windows_signing.ps1` verifies both by
+SHA-256) and authenticates only through the Azure CLI session from OIDC. The client needs the
+.NET 10 runtime, which the workflows install with `actions/setup-dotnet`.
 
-After all native tests pass, the signing action submits that immutable unsigned artifact ID,
-waits up to one hour for completion, and downloads the result. A Windows runner requires a
-trusted `Valid` Authenticode signature, a timestamp, and the captured certificate SHA-256.
-Both original and signed MSI databases are opened **read-only** and must retain
-`MegaMek Launcher`, the exact candidate ProductVersion, and the permanent upgrade UUID.
-The returned directory must contain exactly one correctly named MSI within 300 MiB.
-No MSI is installed or executed.
+Before upload, `scripts/verify_launcher_windows_signature.ps1` requires a `Valid`, timestamped
+signature on all three files. Each must be signed by the configured publisher common name and
+chain to a `Microsoft ID Verified CS *` issuer under
+`Microsoft Identity Verification Root Certificate Authority 2020`. Artifact Signing rotates its
+certificates daily across more than one intermediate, so the three files may have different
+issuing CAs. Every other app-image binary must be validly signed. The verifier writes each
+file's signer and chain to the job summary, and a bounded schema 2 record binding the
+publisher, the MSI's issuer, version, source commit and final MSI size and SHA-256 digest. Gradle
+writes the MSI checksum after signing. The release job runs on Linux and never re-signs: it only binds that
+record to the staged bytes (`scripts/launcher_signing.py verify-windows`). The publisher,
+provenance recorder and finalizer validate the same binding. Signed release notes name the
+publisher and Azure Artifact Signing; disabled release notes keep saying the installer is unsigned.
 
-A bounded verification record binds the original digest, final signed digest/size, source
-candidate and certificate. The final Windows checksum is regenerated **after signing**;
-Linux/macOS pairs remain unchanged. Publisher, provenance recorder and finalizer all validate
-the signed-byte binding and use the same immutable final artifacts. Signed release notes
-identify only the Windows MSI as signed and give SignPath/Foundation credit; disabled release
-notes continue to say installers are unsigned.
+A missing signature or timestamp, a wrong publisher or root, a stale checksum or a record
+mismatch stops publication. There is no unsigned fallback and no nonblocking signing step.
+Published assets and tags are never overwritten.
 
-Missing configuration, rejected/pending/timed-out signing, invalid trust/timestamp, a wrong
-certificate, changed MSI identity, malformed output, stale checksums or mismatched verification
-stop publication. There is no unsigned fallback and no nonblocking signing step.
-A failed signing run leaves the candidate as evidence; inspect the service request before
-rerunning to avoid duplicating an approval request. Published assets/tags are never overwritten.
-This code does not install the SignPath GitHub App, create/configure service accounts, set secrets,
-enable signing or publish a release. Those remain explicit owner actions after the response.
+#### Azure setup
 
-#### SignPath test-signing onboarding
+These are one-time owner actions in the Azure portal; this repository does not perform them.
 
-Foundation onboarding uses the provided self-signed certificate first. After a successful
-integration and setup review, the Foundation orders/imports the production certificate.
-A production certificate showing `CSR PENDING` is not ready; do not try to replace it with
-the test certificate or turn on public signing.
+1. In the Azure subscription, register the `Microsoft.CodeSigning` resource provider, then create
+   an **Artifact Signing account** in a supported region. Its endpoint is
+   `https://<region>.codesigning.azure.net`, for example `https://eus.codesigning.azure.net`.
+2. Give the person validating the identity the **Artifact Signing Identity Verifier** role, then
+   complete a **Public** identity validation (organization or individual developer; portal only)
+   and create a **Public Trust** certificate profile from it. The certificate subject common
+   name becomes the publisher Windows shows.
+3. Register an **Entra application** for CI. Add a federated credential for GitHub Actions with
+   entity type **Environment**, environment `windows-signing` and the repository that runs the
+   workflows. The subject is `repo:<owner>/mm-launcher:environment:windows-signing`.
+4. Grant that application the **Artifact Signing Certificate Profile Signer** role on the
+   certificate profile (or the account). It needs no other role and no subscription access.
+5. In GitHub, create the `windows-signing` environment and limit its deployment branches to
+   `main` (Experimental releases, Core cuts and rehearsals) and `releases/*` (Core hotfixes).
+   Only jobs in that environment can obtain a token Azure accepts.
 
-Accept the organization invitation before confirming the separate CI user's email.
-Configure the SignPath project for the official **MegaMek/mm-launcher** repository, link
-its trusted GitHub build system and authorize the **test-signing** policy for the CI submitter.
-The project slug may differ from the repository name; verify the linked repository explicitly.
-Use an approved artifact configuration accepting a ZIP with exactly one
-`MegaMek-Launcher-<version>-windows-x64.msi`, enforcing the expected MSI metadata.
-Existing same-run unsigned MSI artifacts can be used as configuration samples; no private
-key is needed or exported.
+Both Core and Experimental releases are signed with the same certificate profile, so they share
+one publisher name and one SmartScreen reputation.
 
-Set these repository Actions settings:
+#### Repository Actions variables
 
-| Setting | Kind | Value |
-| --- | --- | --- |
-| `SIGNPATH_ORGANIZATION_ID` | Variable | SignPath organization UUID |
-| `SIGNPATH_PROJECT_SLUG` | Variable | Project authorized for MegaMek/mm-launcher |
-| `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` | Variable | Approved ZIP/MSI configuration |
-| `SIGNPATH_TEST_CERTIFICATE_SHA256` | Variable | SHA-256 of the supplied self-signed test certificate's DER bytes, not its SHA-1 thumbprint |
-| `SIGNPATH_API_TOKEN` | Secret | Confirmed CI user's submitter token, without approver/admin privileges |
+All values are variables; no secret is stored.
 
-Export/download the **public test certificate** from SignPath and compute its SHA-256.
-For a binary DER `.cer`, `Get-FileHash -Algorithm SHA256` gives that digest directly.
-A PEM/PKCS#7 file must first be decoded/exported as the individual signer certificate's DER;
-hashing its text/container is not the certificate pin. The workflow compares that independent
-pin with the certificate embedded in the returned MSI.
+| Setting | Value |
+| --- | --- |
+| `LAUNCHER_SIGNING_ENABLED` | `true` only when releases should be signed |
+| `AZURE_CLIENT_ID` | Application (client) ID of the Entra app, a GUID |
+| `AZURE_TENANT_ID` | Directory (tenant) ID, a GUID |
+| `AZURE_SIGNING_ENDPOINT` | `https://<region>.codesigning.azure.net` |
+| `AZURE_SIGNING_ACCOUNT` | Artifact Signing account name |
+| `AZURE_SIGNING_PROFILE` | Certificate profile name |
+| `WINDOWS_SIGNING_PUBLISHER` | The certificate subject's exact common name, for example `MegaMek` |
 
-Keep `LAUNCHER_SIGNING_ENABLED` unset or `false`. Production policy/certificate variables are
-not used by the rehearsal, and it cannot opt into Apple signing or receive Apple/release-bot
-credentials.
+Release preparation validates every value before creating a candidate and captures them as job
+outputs, so changing variables during a run does not change that run's identity or publisher.
 
-After explicit authorization, select **main** and dispatch
-**Maintenance: Test Windows signing (no publication)**.
-It accepts no arbitrary source/version/policy inputs, verifies the exact dispatched checkout,
-and captures the existing committed version and public configuration before calling the
-ordinary native workflow. All four native jobs and their tests must succeed before submission.
-It creates no candidate branch, tag, release or version change; GitHub permissions are read-only.
-The pinned official v3 SignPath action receives only the tested Windows MSI artifact ID,
-hardcodes `test-signing`, and waits for completion without an unsigned fallback.
+#### Changing the certificate
 
-Windows opens both MSI databases read-only, verifies the unchanged product/version/upgrade
-identity, the independently pinned self-issued signer and presence of a timestamp, and retains
-the final checksum plus a bounded **test-only** inspection record and public certificate.
-Windows trust status is not treated as cryptographic acceptance of a self-signed signature.
-A mandatory Ubuntu verification job downloads that exact inspection artifact ID, rechecks
-all bytes and bindings, and uses `osslsigncode` to verify the Authenticode signature/file digest.
-Its temporary `-CAfile` contains only the pinned public test certificate; timestamp trust uses
-the runner's separate system CA bundle, and `-require-leaf-hash` independently pins the signer.
-The verifier must report successful timestamp verification: its zero exit alone can otherwise
-accept a current signer after a timestamp failure. OpenSSL also checks the self-signed
-certificate's signature. No certificate is imported into any machine/user trust store.
+Moving to another certificate, such as from a maintainer's personal test profile to the
+project's release profile, only changes configuration:
 
-Only after those checks does the workflow retain `DO-NOT-INSTALL-test-signpath-<run>-<attempt>`
-with explicit `TEST-ONLY.txt` and verification marked `publicly_trusted: false`.
-Earlier unsigned/inspection artifacts are also test-only and are not successful verification.
-No MSI is installed/executed; do not distribute or install these onboarding results.
-Test evidence has a distinct purpose/schema and is rejected by production signing verification.
-Failures block completion; inspect the existing SignPath request before an authorized retry.
-Send the successful workflow/request to the Foundation for setup review. Configure/activate
-production signing separately after the production certificate is imported and its pin verified.
+1. Set up the new account/profile, Entra app, federated credential and role as above. A new
+   tenant needs its own app.
+2. Update `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SIGNING_ENDPOINT`,
+   `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE` and `WINDOWS_SIGNING_PUBLISHER`.
+3. Run the rehearsal below and check the signed MSI before the next release.
+4. Remove the old federated credential or role assignment.
 
-Offline tests cover planning, artifact bindings, mocked native verification failures,
-Windows identity/test-pin inspection and unchanged production trust guards. They do not prove
-live origin acceptance, actual SignPath signatures/timestamps or Windows installation.
-The local host must have PowerShell to execute the Windows mock guards; real cryptographic
-verification uses OpenSSL/osslsigncode on the Ubuntu runner.
+SmartScreen reputation follows the certificate, so the first releases under a new publisher can
+show a warning until reputation builds.
 
-Offline release/signing contracts, including mocked PowerShell signature/identity guards:
+#### Windows signing rehearsal
+
+**Maintenance: Test Windows signing (no publication)** checks a certificate profile end to end
+without a release. Dispatch it from **main**; it rejects other refs and events. It runs in any
+repository, so a fork with its own Azure app, `windows-signing` environment and variables can
+rehearse before the main repository is configured. It ignores `LAUNCHER_SIGNING_ENABLED`.
+
+It runs the offline release tooling tests, validates and captures the Azure variables, builds the
+Windows MSI at the dispatched commit in the `windows-signing` environment, signs it and
+runs the same verifier. It then retains the signed MSI, its checksum and the verification
+record as a 14-day `TEST-ONLY-Windows-signed-launcher-<run>-<attempt>` artifact. Use these to test
+SmartScreen and Smart App Control behavior; do not distribute them. It has read-only repository
+permissions and creates no candidate branch, tag, release or version change.
+
+Offline release and signing contracts:
 
 ```powershell
 python -B -m unittest discover -s scripts -p 'test_launcher_*.py'
 ```
 
-These tests do not prove certificate issuance, live SignPath origin acceptance, actual MSI
-Authenticode trust, signing approval, or Windows installation. Those need the approved account
-and a separately authorized end-to-end release/upgrade test.
-See the [official GitHub integration](https://docs.signpath.io/trusted-build-systems/github).
+These tests and the rehearsal do not prove SmartScreen reputation. That builds over time for
+each certificate.
 
 ### Optional Apple signing
 
@@ -546,7 +527,7 @@ Only after both platforms and aggregation succeed does it retain
 `TEST-ONLY-Apple-signed-launcher-<run>-<attempt>` with `TEST-ONLY.txt` and a bound manifest.
 Intermediate per-platform artifacts are not evidence that the whole rehearsal succeeded.
 No public release, tag, candidate branch, version change, automatic launcher update, production
-enablement, release-bot credential or SignPath request is involved.
+enablement, release-bot credential or Azure signing is involved.
 
 After separate authorization and merge to official main, select **main** and dispatch the
 rehearsal once. Notarization can take up to 30 minutes per architecture. On failure or timeout,

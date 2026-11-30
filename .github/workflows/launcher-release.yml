@@ -38,11 +38,12 @@ jobs:
       commit: ${{ steps.candidate.outputs.commit }}
       base: ${{ steps.candidate.outputs.base }}
       signing_mode: ${{ steps.signing.outputs.mode }}
-      organization_id: ${{ steps.signing.outputs.organization_id }}
-      project_slug: ${{ steps.signing.outputs.project_slug }}
-      signing_policy_slug: ${{ steps.signing.outputs.signing_policy_slug }}
-      artifact_configuration_slug: ${{ steps.signing.outputs.artifact_configuration_slug }}
-      certificate_sha256: ${{ steps.signing.outputs.certificate_sha256 }}
+      azure_client_id: ${{ steps.signing.outputs.client_id }}
+      azure_tenant_id: ${{ steps.signing.outputs.tenant_id }}
+      azure_signing_endpoint: ${{ steps.signing.outputs.endpoint }}
+      azure_signing_account: ${{ steps.signing.outputs.account }}
+      azure_signing_profile: ${{ steps.signing.outputs.profile }}
+      windows_publisher: ${{ steps.signing.outputs.publisher }}
       apple_mode: ${{ steps.apple.outputs.mode }}
       apple_team_id: ${{ steps.apple.outputs.team_id }}
       apple_identity: ${{ steps.apple.outputs.identity }}
@@ -57,12 +58,12 @@ jobs:
         id: signing
         env:
           LAUNCHER_SIGNING_ENABLED: ${{ vars.LAUNCHER_SIGNING_ENABLED }}
-          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
-          SIGNPATH_CERTIFICATE_SHA256: ${{ vars.SIGNPATH_CERTIFICATE_SHA256 }}
-          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          WINDOWS_SIGNING_PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
         run: python3 -B scripts/launcher_release.py signing-plan
       - name: Validate and capture optional Apple signing configuration
         id: apple
@@ -102,9 +103,18 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # Lets only the signing Windows build exchange its OIDC token for Azure access.
+      id-token: write
     uses: ./.github/workflows/launcher-archives.yml
     with:
       source_commit: ${{ needs.prepare.outputs.commit }}
+      windows_signing: ${{ needs.prepare.outputs.signing_mode == 'azure' }}
+      azure_client_id: ${{ needs.prepare.outputs.azure_client_id }}
+      azure_tenant_id: ${{ needs.prepare.outputs.azure_tenant_id }}
+      azure_signing_endpoint: ${{ needs.prepare.outputs.azure_signing_endpoint }}
+      azure_signing_account: ${{ needs.prepare.outputs.azure_signing_account }}
+      azure_signing_profile: ${{ needs.prepare.outputs.azure_signing_profile }}
+      windows_publisher: ${{ needs.prepare.outputs.windows_publisher }}
       apple_signing: ${{ needs.prepare.outputs.apple_mode == 'apple' }}
       apple_team_id: ${{ needs.prepare.outputs.apple_team_id }}
       apple_identity: ${{ needs.prepare.outputs.apple_identity }}
@@ -119,8 +129,8 @@ jobs:
 
   release-assets:
     needs: [prepare, installers]
-    runs-on: ${{ needs.prepare.outputs.signing_mode == 'signpath' && 'windows-2025' || 'ubuntu-24.04' }}
-    timeout-minutes: 75
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -132,7 +142,7 @@ jobs:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
       WINDOWS_SIGNING: ${{ needs.prepare.outputs.signing_mode }}
-      CERTIFICATE_SHA256: ${{ needs.prepare.outputs.certificate_sha256 }}
+      WINDOWS_PUBLISHER: ${{ needs.prepare.outputs.windows_publisher }}
       MACOS_SIGNING: ${{ needs.prepare.outputs.apple_mode }}
       APPLE_TEAM_ID: ${{ needs.prepare.outputs.apple_team_id }}
       APPLE_IDENTITY: ${{ needs.prepare.outputs.apple_identity }}
@@ -151,8 +161,7 @@ jobs:
         run: |
           python -B scripts/launcher_signing.py prepare `
             --version "$env:RELEASE_VERSION" --commit "$env:RELEASE_COMMIT" `
-            --source build/unsigned --assets build/publication `
-            --signing-input build/signing-input --windows-signing "$env:WINDOWS_SIGNING"
+            --source build/unsigned --assets build/publication --windows-signing "$env:WINDOWS_SIGNING"
       - name: Download both same-run Apple verification records
         if: needs.prepare.outputs.apple_mode == 'apple'
         uses: actions/download-artifact@v4
@@ -169,46 +178,22 @@ jobs:
             --assets build/publication --windows-signing "$env:WINDOWS_SIGNING" `
             --apple-verification build/signing-verification/apple-verification `
             --apple-team-id "$env:APPLE_TEAM_ID" --apple-signing-identity "$env:APPLE_IDENTITY"
-      - name: Upload only the tested unsigned Windows MSI for SignPath
-        if: needs.prepare.outputs.signing_mode == 'signpath'
-        id: unsigned
-        uses: actions/upload-artifact@v4
+      - name: Download the same-run Windows signing verification
+        if: needs.prepare.outputs.signing_mode == 'azure'
+        uses: actions/download-artifact@v4
         with:
-          name: launcher-unsigned-msi-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/signing-input/*.msi
-          if-no-files-found: error
-          retention-days: 14
-      - name: Request signing and download the completed artifact
-        if: needs.prepare.outputs.signing_mode == 'signpath'
-        id: signpath
-        uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3.0.0
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ needs.prepare.outputs.organization_id }}
-          project-slug: ${{ needs.prepare.outputs.project_slug }}
-          signing-policy-slug: ${{ needs.prepare.outputs.signing_policy_slug }}
-          artifact-configuration-slug: ${{ needs.prepare.outputs.artifact_configuration_slug }}
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3600
-          service-unavailable-timeout-in-seconds: 60
-          output-artifact-directory: build/signpath-signed
-      - name: Verify the trusted signer, timestamp and unchanged MSI identity
-        if: needs.prepare.outputs.signing_mode == 'signpath'
+          pattern: launcher-windows-verification-*
+          path: build/signing-verification
+          merge-multiple: true
+      - name: Bind Windows signing verification to the final staged installers
+        if: needs.prepare.outputs.signing_mode == 'azure'
         shell: pwsh
         run: |
-          . .\scripts\verify_launcher_signature.ps1
-          New-Item -ItemType Directory -Force build\signing-verification | Out-Null
-          $name = "MegaMek-Launcher-$env:RELEASE_VERSION-windows-x64.msi"
-          Confirm-LauncherMsi `
-            -UnsignedMsi "build\signing-input\$name" -SignedMsi "build\signpath-signed\$name" `
-            -Version "$env:RELEASE_VERSION" -Commit "$env:RELEASE_COMMIT" `
-            -CertificateSha256 "$env:CERTIFICATE_SHA256" -Verification build\signing-verification\signing-verification.json
-          python -B scripts/launcher_signing.py complete `
+          python -B scripts/launcher_signing.py verify-windows `
             --version "$env:RELEASE_VERSION" --commit "$env:RELEASE_COMMIT" `
-            --assets build/publication --signed build/signpath-signed `
-            --verification build/signing-verification/signing-verification.json `
-            --certificate-sha256 "$env:CERTIFICATE_SHA256" --windows-signing "$env:WINDOWS_SIGNING"
+            --assets build/publication --windows-signing "$env:WINDOWS_SIGNING" `
+            --verification build/signing-verification/windows-x64.json `
+            --windows-publisher "$env:WINDOWS_PUBLISHER"
       - name: Retain verified final installer and checksum bytes
         id: publication
         uses: actions/upload-artifact@v4
@@ -218,7 +203,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Retain platform signing verification
-        if: needs.prepare.outputs.signing_mode == 'signpath' || needs.prepare.outputs.apple_mode == 'apple'
+        if: needs.prepare.outputs.signing_mode == 'azure' || needs.prepare.outputs.apple_mode == 'apple'
         id: verification
         uses: actions/upload-artifact@v4
         with:
@@ -236,7 +221,7 @@ jobs:
       actions: read
     env:
       WINDOWS_SIGNING: ${{ needs.prepare.outputs.signing_mode }}
-      CERTIFICATE_SHA256: ${{ needs.prepare.outputs.certificate_sha256 }}
+      WINDOWS_PUBLISHER: ${{ needs.prepare.outputs.windows_publisher }}
       MACOS_SIGNING: ${{ needs.prepare.outputs.apple_mode }}
       APPLE_TEAM_ID: ${{ needs.prepare.outputs.apple_team_id }}
       APPLE_IDENTITY: ${{ needs.prepare.outputs.apple_identity }}
@@ -251,7 +236,7 @@ jobs:
           path: build/release
           merge-multiple: true
       - uses: actions/download-artifact@v4
-        if: needs.prepare.outputs.signing_mode == 'signpath' || needs.prepare.outputs.apple_mode == 'apple'
+        if: needs.prepare.outputs.signing_mode == 'azure' || needs.prepare.outputs.apple_mode == 'apple'
         with:
           artifact-ids: ${{ needs.release-assets.outputs.verification_artifact_id }}
           path: build/signing-verification
@@ -263,9 +248,9 @@ jobs:
           RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           signing=()
-          if [ "$WINDOWS_SIGNING" = signpath ]; then
-            signing=(--signing-verification build/signing-verification/signing-verification.json
-                     --signer-certificate-sha256 "$CERTIFICATE_SHA256")
+          if [ "$WINDOWS_SIGNING" = azure ]; then
+            signing=(--signing-verification build/signing-verification/windows-x64.json
+                     --windows-publisher "$WINDOWS_PUBLISHER")
           fi
           if [ "$MACOS_SIGNING" = apple ]; then
             signing+=(--apple-verification build/signing-verification/apple-verification
@@ -285,9 +270,9 @@ jobs:
           RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           signing=()
-          if [ "$WINDOWS_SIGNING" = signpath ]; then
-            signing=(--signing-verification build/signing-verification/signing-verification.json
-                     --signer-certificate-sha256 "$CERTIFICATE_SHA256")
+          if [ "$WINDOWS_SIGNING" = azure ]; then
+            signing=(--signing-verification build/signing-verification/windows-x64.json
+                     --windows-publisher "$WINDOWS_PUBLISHER")
           fi
           if [ "$MACOS_SIGNING" = apple ]; then
             signing+=(--apple-verification build/signing-verification/apple-verification
@@ -316,7 +301,7 @@ jobs:
       actions: read
     env:
       WINDOWS_SIGNING: ${{ needs.prepare.outputs.signing_mode }}
-      CERTIFICATE_SHA256: ${{ needs.prepare.outputs.certificate_sha256 }}
+      WINDOWS_PUBLISHER: ${{ needs.prepare.outputs.windows_publisher }}
       MACOS_SIGNING: ${{ needs.prepare.outputs.apple_mode }}
       APPLE_TEAM_ID: ${{ needs.prepare.outputs.apple_team_id }}
       APPLE_IDENTITY: ${{ needs.prepare.outputs.apple_identity }}
@@ -331,7 +316,7 @@ jobs:
           path: build/release
           merge-multiple: true
       - uses: actions/download-artifact@v4
-        if: needs.prepare.outputs.signing_mode == 'signpath' || needs.prepare.outputs.apple_mode == 'apple'
+        if: needs.prepare.outputs.signing_mode == 'azure' || needs.prepare.outputs.apple_mode == 'apple'
         with:
           artifact-ids: ${{ needs.release-assets.outputs.verification_artifact_id }}
           path: build/signing-verification
@@ -353,9 +338,9 @@ jobs:
           RELEASE_BASE: ${{ needs.prepare.outputs.base }}
         run: |
           signing=()
-          if [ "$WINDOWS_SIGNING" = signpath ]; then
-            signing=(--signing-verification build/signing-verification/signing-verification.json
-                     --signer-certificate-sha256 "$CERTIFICATE_SHA256")
+          if [ "$WINDOWS_SIGNING" = azure ]; then
+            signing=(--signing-verification build/signing-verification/windows-x64.json
+                     --windows-publisher "$WINDOWS_PUBLISHER")
           fi
           if [ "$MACOS_SIGNING" = apple ]; then
             signing+=(--apple-verification build/signing-verification/apple-verification

@@ -36,26 +36,32 @@ INSTALLERS = (
     "macos-intel.pkg", "macos-apple-silicon.pkg",
 )
 APPLE_PLATFORMS = ("macos-intel", "macos-apple-silicon")
+WINDOWS_SIGNED_INSTALLERS = ("windows-x64.msi",)
+GUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 
 
 class ReleaseError(Exception):
     pass
 
 
+# Azure Artifact Signing; every value is an Actions variable, so moving to
+# another identity or certificate profile never needs a code change.
 @dataclass(frozen=True)
 class SigningConfiguration:
     mode: str
-    organization_id: str = ""
-    project_slug: str = ""
-    signing_policy_slug: str = ""
-    artifact_configuration_slug: str = ""
-    certificate_sha256: str = ""
+    client_id: str = ""
+    tenant_id: str = ""
+    endpoint: str = ""
+    account: str = ""
+    profile: str = ""
+    publisher: str = ""
 
 
-def certificate_digest(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", value):
-        raise ReleaseError("SIGNPATH_CERTIFICATE_SHA256 must be the approved certificate's 64-digit SHA-256")
-    return value.lower()
+def windows_publisher(value):
+    if (not isinstance(value, str) or not 1 <= len(value) <= 200 or value != value.strip()
+            or any(ord(char) < 32 or ord(char) == 127 for char in value)):
+        raise ReleaseError("WINDOWS_SIGNING_PUBLISHER must be the certificate's exact subject common name")
+    return value
 
 
 def signing_configuration(environment):
@@ -65,22 +71,18 @@ def signing_configuration(environment):
     if enabled != "true":
         raise ReleaseError("LAUNCHER_SIGNING_ENABLED must be exactly true, false, or unset")
     values = {}
-    for field, variable in (
-            ("organization_id", "SIGNPATH_ORGANIZATION_ID"),
-            ("project_slug", "SIGNPATH_PROJECT_SLUG"),
-            ("signing_policy_slug", "SIGNPATH_SIGNING_POLICY_SLUG"),
-            ("artifact_configuration_slug", "SIGNPATH_ARTIFACT_CONFIGURATION_SLUG")):
+    for field, variable, pattern in (
+            ("client_id", "AZURE_CLIENT_ID", GUID),
+            ("tenant_id", "AZURE_TENANT_ID", GUID),
+            ("endpoint", "AZURE_SIGNING_ENDPOINT", r"https://[a-z0-9]+\.codesigning\.azure\.net/?"),
+            ("account", "AZURE_SIGNING_ACCOUNT", r"[A-Za-z][A-Za-z0-9-]{2,23}"),
+            ("profile", "AZURE_SIGNING_PROFILE", r"[A-Za-z][A-Za-z0-9-]{2,99}")):
         value = environment.get(variable)
-        pattern = (r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-                   if field == "organization_id" else r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             raise ReleaseError(f"{variable} is missing or invalid for enabled Windows signing")
         values[field] = value
-    values["certificate_sha256"] = certificate_digest(environment.get("SIGNPATH_CERTIFICATE_SHA256"))
-    token = environment.get("SIGNPATH_API_TOKEN")
-    if not isinstance(token, str) or not token.strip():
-        raise ReleaseError("SIGNPATH_API_TOKEN is required when Windows signing is enabled")
-    return SigningConfiguration("signpath", **values)
+    values["publisher"] = windows_publisher(environment.get("WINDOWS_SIGNING_PUBLISHER"))
+    return SigningConfiguration("azure", **values)
 
 
 def load_signing_record(path):
@@ -93,24 +95,27 @@ def load_signing_record(path):
         raise ReleaseError("Invalid signing verification JSON") from error
 
 
-def verify_signing_record(record, version, commit, assets, certificate_sha256):
-    expected_certificate = certificate_digest(certificate_sha256)
-    name = f"MegaMek-Launcher-{version}-windows-x64.msi"
-    matches = [asset for asset in assets if asset.path.name == name]
-    fields = {"schema_version", "name", "version", "commit", "unsigned_sha256", "sha256",
-              "size", "certificate_sha256", "signature_status", "timestamped"}
-    if (not isinstance(record, dict) or set(record) != fields or len(matches) != 1
-            or type(record.get("schema_version")) is not int or record["schema_version"] != 1
-            or record.get("name") != name or record.get("version") != version
-            or record.get("commit") != require_sha(commit)
-            or record.get("certificate_sha256") != expected_certificate
+def verify_signing_record(record, version, commit, assets, publisher):
+    expected_publisher = windows_publisher(publisher)
+    names = [f"MegaMek-Launcher-{version}-{suffix}" for suffix in WINDOWS_SIGNED_INSTALLERS]
+    fields = {"schema_version", "provider", "publisher", "issuer", "version", "commit",
+              "signature_status", "timestamped", "files"}
+    if (not isinstance(record, dict) or set(record) != fields
+            or type(record.get("schema_version")) is not int or record["schema_version"] != 2
+            or record.get("provider") != "azure-artifact-signing"
+            or record.get("publisher") != expected_publisher
+            or not isinstance(record.get("issuer"), str) or len(record["issuer"]) > 200
+            or not record["issuer"].startswith("Microsoft ID Verified CS ")
+            or record.get("version") != version or record.get("commit") != require_sha(commit)
             or record.get("signature_status") != "Valid" or record.get("timestamped") is not True
-            or not isinstance(record.get("unsigned_sha256"), str)
-            or not re.fullmatch(r"[0-9a-f]{64}", record["unsigned_sha256"])
-            or record.get("unsigned_sha256") == record.get("sha256")
-            or record.get("sha256") != matches[0].sha256
-            or type(record.get("size")) is not int or record["size"] != matches[0].size):
-        raise ReleaseError("Windows signing verification does not bind the approved signer and final MSI bytes")
+            or not isinstance(record.get("files"), list) or len(record["files"]) != len(names)):
+        raise ReleaseError("Windows signing verification does not bind the approved publisher")
+    for name, signed in zip(names, record["files"]):
+        matches = [asset for asset in assets if asset.path.name == name]
+        if (not isinstance(signed, dict) or set(signed) != {"name", "size", "sha256"} or len(matches) != 1
+                or signed["name"] != name or type(signed["size"]) is not int
+                or signed["size"] != matches[0].size or signed["sha256"] != matches[0].sha256):
+            raise ReleaseError("Windows signing verification does not bind the final installer bytes")
     return record
 
 
@@ -701,11 +706,11 @@ def release_run_identity(environment):
 
 
 def record_publication(github, version, commit, assets, environment, destination,
-                       signing_record=None, certificate_sha256=None, apple_records=None,
+                       signing_record=None, publisher=None, apple_records=None,
                        apple_team_id=None, apple_identity=None, kind="core"):
     experimental = kind == "experimental"
-    if signing_record is not None or certificate_sha256 is not None:
-        verify_signing_record(signing_record, version, commit, assets, certificate_sha256)
+    if signing_record is not None or publisher is not None:
+        verify_signing_record(signing_record, version, commit, assets, publisher)
     if apple_records is not None:
         verify_apple_records(apple_records, version, commit, assets, apple_team_id, apple_identity)
     run_id, attempt = release_run_identity(environment)
@@ -916,8 +921,8 @@ def verified_release_push(github, root, environment):
         raise ReleaseError("Published release assets were duplicated or substituted")
     if "windows_signing" in record:
         signing = record["windows_signing"]
-        certificate = signing.get("certificate_sha256") if isinstance(signing, dict) else None
-        verify_signing_record(signing, version, commit, assets, certificate)
+        publisher = signing.get("publisher") if isinstance(signing, dict) else None
+        verify_signing_record(signing, version, commit, assets, publisher)
     if "apple_signing" in record:
         signing = record["apple_signing"]
         if not isinstance(signing, list) or not signing or not isinstance(signing[0], dict):
@@ -929,11 +934,11 @@ def verified_release_push(github, root, environment):
                   "No application/UI code changed, so post-release desktop checks are unnecessary.")
 
 
-def publish(github, version, commit, assets, signing_record=None, certificate_sha256=None,
+def publish(github, version, commit, assets, signing_record=None, publisher=None,
             apple_records=None, apple_team_id=None, apple_identity=None, kind="core"):
     experimental = release_plan(kind, version).prerelease
-    if signing_record is not None or certificate_sha256 is not None:
-        verify_signing_record(signing_record, version, commit, assets, certificate_sha256)
+    if signing_record is not None or publisher is not None:
+        verify_signing_record(signing_record, version, commit, assets, publisher)
     if apple_records is not None:
         verify_apple_records(apple_records, version, commit, assets, apple_team_id, apple_identity)
     previous = require_unused_version(github, version, experimental)
@@ -947,16 +952,14 @@ def publish(github, version, commit, assets, signing_record=None, certificate_sh
     notes = github.request("POST", f"{API}/releases/generate-notes", request)
     if not isinstance(notes, dict) or not isinstance(notes.get("body"), str):
         raise ReleaseError("GitHub did not return generated release notes")
+    windows_notice = ("The Windows MSI is Authenticode-signed and timestamped by "
+                      f"{signing_record['publisher']} through Azure Artifact Signing. "
+                      if signing_record is not None else "")
     signing_notice = ("Installers are unsigned; macOS packages are not notarized. "
                       if signing_record is None else
-                      "The Windows MSI is Authenticode-signed and timestamped through SignPath. "
-                      "Free code signing provided by SignPath.io, certificate by SignPath Foundation. "
-                      "Linux/macOS installers remain unsigned; macOS packages are not notarized. ")
+                      windows_notice + "Linux/macOS installers remain unsigned; macOS packages are not notarized. ")
     if apple_records is not None:
-        signing_notice = (
-            "Windows MSI is Authenticode-signed and timestamped through SignPath. "
-            "Free code signing provided by SignPath.io, certificate by SignPath Foundation. "
-            if signing_record is not None else "Windows installer remains unsigned. ")
+        signing_notice = windows_notice or "Windows installer remains unsigned. "
         signing_notice += ("Both macOS packages are Developer ID-signed, notarized by Apple and stapled. "
                            "Linux installers remain unsigned. ")
     body = (f"Native installers built and tested from [{commit}](https://github.com/{REPOSITORY}/commit/{commit}).\n\n"
@@ -1001,16 +1004,16 @@ def publish(github, version, commit, assets, signing_record=None, certificate_sh
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("prepare", "candidate", "publish", "record", "finalize",
-                                           "ci-plan", "signing-plan"))
+                                           "ci-plan", "signing-plan", "signing-rehearsal-plan"))
     parser.add_argument("--release", choices=RELEASE_KINDS)
     parser.add_argument("--version")
     parser.add_argument("--commit")
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--base")
     parser.add_argument("--provenance", type=Path)
-    parser.add_argument("--windows-signing", choices=("unsigned", "signpath"), default="unsigned")
+    parser.add_argument("--windows-signing", choices=("unsigned", "azure"), default="unsigned")
     parser.add_argument("--signing-verification", type=Path)
-    parser.add_argument("--signer-certificate-sha256")
+    parser.add_argument("--windows-publisher")
     parser.add_argument("--macos-signing", choices=("unsigned", "apple"), default="unsigned")
     parser.add_argument("--apple-verification", type=Path)
     parser.add_argument("--apple-team-id")
@@ -1018,21 +1021,27 @@ def main():
     args = parser.parse_args()
     root = Path.cwd()
     github = GitHub()
-    if args.command in ("signing-plan", "ci-plan"):
+    if args.command in ("signing-plan", "signing-rehearsal-plan", "ci-plan"):
         if args.release is not None:
             raise ReleaseError(f"{args.command} does not take a release type")
     elif args.release is None:
         raise ReleaseError("Release commands require --release experimental, core or cut-core")
-    if args.command == "signing-plan":
+    if args.command in ("signing-plan", "signing-rehearsal-plan"):
         if any(value is not None for value in (args.version, args.commit, args.assets, args.base,
                                                args.provenance, args.signing_verification,
-                                               args.signer_certificate_sha256)):
+                                               args.windows_publisher)):
             raise ReleaseError("Signing preparation derives its configuration from release Actions settings")
-        _, declaration = source_version(root)
-        validate_source(declaration.group(1), root, os.environ)
         if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
-            raise ReleaseError("Signing preparation requires the official manual release workflow")
-        configuration = signing_configuration(os.environ)
+            raise ReleaseError("Signing preparation requires a manual workflow dispatch")
+        if args.command == "signing-plan":
+            _, declaration = source_version(root)
+            validate_source(declaration.group(1), root, os.environ)
+            configuration = signing_configuration(os.environ)
+        else:
+            # Rehearsals never publish, so forks may use them to test their own signing account.
+            if os.environ.get("GITHUB_REF") != "refs/heads/main":
+                raise ReleaseError("Signing rehearsals must be dispatched from main")
+            configuration = signing_configuration({**os.environ, "LAUNCHER_SIGNING_ENABLED": "true"})
         output = os.environ.get("GITHUB_OUTPUT")
         if not output:
             raise ReleaseError("GITHUB_OUTPUT is required for signing preparation")
@@ -1094,19 +1103,18 @@ def main():
                  (args.apple_verification, args.apple_team_id, args.apple_signing_identity)):
             raise ReleaseError("Unsigned Mac publication must not claim Apple signing verification")
         signing_record = None
-        if args.windows_signing == "signpath":
-            if args.signing_verification is None or args.signer_certificate_sha256 is None:
-                raise ReleaseError("Enabled signing requires the verification record and approved certificate")
+        if args.windows_signing == "azure":
+            if args.signing_verification is None or args.windows_publisher is None:
+                raise ReleaseError("Enabled signing requires the verification record and approved publisher")
             signing_record = load_signing_record(args.signing_verification)
-            verify_signing_record(signing_record, args.version, commit, assets,
-                                  args.signer_certificate_sha256)
-        elif args.signing_verification is not None or args.signer_certificate_sha256 is not None:
+            verify_signing_record(signing_record, args.version, commit, assets, args.windows_publisher)
+        elif args.signing_verification is not None or args.windows_publisher is not None:
             raise ReleaseError("Unsigned publication must not claim signing verification")
         if args.command == "record":
             if args.base is not None or args.provenance is None:
                 raise ReleaseError("Publication recording requires only the exact source, assets and output")
             record_publication(github, args.version, commit, assets, os.environ, args.provenance,
-                               signing_record, args.signer_certificate_sha256,
+                               signing_record, args.windows_publisher,
                                apple_records, args.apple_team_id, args.apple_signing_identity, args.release)
             return
         if args.provenance is not None:
@@ -1114,7 +1122,7 @@ def main():
         if args.command == "publish":
             if args.base is not None:
                 raise ReleaseError("Publication does not update branches; use finalize afterward")
-            publish(github, args.version, commit, assets, signing_record, args.signer_certificate_sha256,
+            publish(github, args.version, commit, assets, signing_record, args.windows_publisher,
                     apple_records, args.apple_team_id, args.apple_signing_identity, args.release)
         else:
             finalize_release(github, args.version, commit, require_sha(args.base), assets, args.release)
