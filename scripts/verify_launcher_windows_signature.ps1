@@ -17,6 +17,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The default path contains "..", which would not match the normalized paths of found files.
+$Build = [IO.Path]::GetFullPath($Build)
 $root = 'Microsoft Identity Verification Root Certificate Authority 2020'
 if ($Commit -cnotmatch '^[0-9a-f]{40}$') { throw 'Signing verification requires the exact source commit.' }
 if ($Version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Signing verification requires the launcher version.' }
