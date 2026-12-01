@@ -31,9 +31,12 @@
  * affiliated with Microsoft.
  */
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
@@ -45,6 +48,8 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
@@ -207,6 +212,33 @@ abstract class FlatpakBundle : DefaultTask() {
             )
         }
         check(bundle.isFile && bundle.length() > 0) { "flatpak did not produce ${bundle.absolutePath}." }
+    }
+}
+
+/**
+ * The source commit's date, so every build of one commit has the same AppStream release date.
+ * Falls back to SOURCE_DATE_EPOCH for sources without Git metadata, and is blank without either.
+ */
+abstract class SourceCommitDate : ValueSource<String, ValueSourceParameters.None> {
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    override fun obtain(): String {
+        val output = ByteArrayOutputStream()
+        val commitDate = try {
+            execOperations.exec {
+                commandLine("git", "log", "-1", "--format=%cs", "HEAD")
+                standardOutput = output
+                errorOutput = ByteArrayOutputStream()
+                isIgnoreExitValue = true
+            }
+            output.toString(Charsets.UTF_8).trim()
+        } catch (unavailable: Exception) {
+            ""
+        }
+        if (commitDate.isNotEmpty()) return commitDate
+        val epoch = System.getenv("SOURCE_DATE_EPOCH")?.trim()?.toLongOrNull() ?: return ""
+        return Instant.ofEpochSecond(epoch).atOffset(ZoneOffset.UTC).toLocalDate().toString()
     }
 }
 
@@ -1212,6 +1244,8 @@ val nativePlatform = when {
         System.getProperty("os.arch") in setOf("amd64", "x86_64") -> "windows-x64"
     OperatingSystem.current().isLinux &&
         System.getProperty("os.arch") in setOf("amd64", "x86_64") -> "linux-x64"
+    // Flathub also builds for aarch64; no release package is made for this host.
+    OperatingSystem.current().isLinux && System.getProperty("os.arch") == "aarch64" -> "linux-arm64"
     OperatingSystem.current().isMacOsX && System.getProperty("os.arch") == "aarch64" ->
         "macos-apple-silicon"
     OperatingSystem.current().isMacOsX &&
@@ -1438,6 +1472,59 @@ if (nativePlatform == "linux-x64") {
         group = "distribution"
         description = "Builds the Flatpak bundle and its SHA-256 file."
         dependsOn(flatpakBundleChecksum)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Flathub: the org.megamek.MegaMek manifest builds the launcher from source with the
+// OpenJDK 21 SDK extension, then copies this /app layout into place. Never part of `build`.
+// ---------------------------------------------------------------------------
+tasks.register<Sync>("stageFlathub") {
+    group = "distribution"
+    description = "Stages the /app layout that the Flathub manifest installs."
+    dependsOn(stageCommonPayload)
+    into(layout.buildDirectory.dir("packaging/flathub/app"))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    val applicationId = "org.megamek.MegaMek"
+    val version = project.version.toString()
+    val releaseDate = providers.of(SourceCommitDate::class) {}
+    inputs.property("version", version)
+    inputs.property("releaseDate", releaseDate)
+    doFirst {
+        check(Regex("\\d{4}-\\d{2}-\\d{2}").matches(releaseDate.get())) {
+            "The Flathub release date comes from the source commit; build from a Git checkout " +
+                "or set SOURCE_DATE_EPOCH."
+        }
+    }
+    val lf = mapOf("eol" to FixCrLfFilter.CrLf.newInstance("lf"), "fixlast" to true)
+    from(commonPayloadDirectory.map { it.dir("lib") }) {
+        into("lib/mm-launcher")
+    }
+    from("flathub/mm-launcher") {
+        into("bin")
+        filter<FixCrLfFilter>(lf)
+    }
+    from("flathub/$applicationId.desktop") {
+        into("share/applications")
+        filter<FixCrLfFilter>(lf)
+    }
+    from("flathub/$applicationId.metainfo.xml") {
+        into("share/metainfo")
+        filter { line -> line.replace("@VERSION@", version).replace("@RELEASE_DATE@", releaseDate.get()) }
+        filter<FixCrLfFilter>(lf)
+    }
+    for (size in listOf(16, 32, 48, 64, 128, 256)) {
+        from("src/main/resources/org/megamek/launcher/gui/icons/launcher-$size.png") {
+            into("share/icons/hicolor/${size}x$size/apps")
+            rename { "$applicationId.png" }
+        }
+    }
+    from(commonPayloadDirectory) {
+        include("LICENSE.code", "THIRD-PARTY-NOTICES.txt", "third-party-licenses/**")
+        into("share/licenses/$applicationId")
+    }
+    filesMatching("bin/mm-launcher") {
+        permissions { unix("rwxr-xr-x") }
     }
 }
 

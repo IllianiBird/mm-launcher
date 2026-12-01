@@ -938,6 +938,33 @@ class WorkflowStructureTest {
         assertFalse(text.contains("continue-on-error"));
     }
 
+    @Test
+    void flathubReadinessBuildsOfflineOnBothFlathubArchitecturesAndNeverPublishes() throws Exception {
+        String text = Files.readString(Path.of(".github", "workflows", "launcher-flathub.yml"));
+        JsonNode root = new ObjectMapper(new YAMLFactory()).readTree(text);
+        assertEquals("read", root.path("permissions").path("contents").asText());
+        assertFalse(root.path("on").has("workflow_call"), "release publication must not depend on Flathub");
+        for (String event : List.of("push", "pull_request")) {
+            String paths = root.path("on").path(event).path("paths").toString();
+            assertTrue(paths.contains("flathub/**"), paths);
+            assertTrue(paths.contains("build.gradle.kts"), paths);
+        }
+        JsonNode job = root.path("jobs").path("flathub");
+        List<String> runners = new ArrayList<>();
+        job.path("strategy").path("matrix").path("include").forEach(row -> runners.add(row.path("os").asText()));
+        assertEquals(List.of("ubuntu-24.04", "ubuntu-24.04-arm"), runners);
+        assertFalse(job.has("permissions"), "the job inherits the read-only workflow token");
+        assertTrue(step(job, "Stage the Flathub layout offline with an empty Gradle cache").path("run").asText()
+                .contains("./gradlew --offline -I flathub/offline.init.gradle.kts stageFlathub"));
+        assertTrue(step(job, "Check that flathub/gradle-sources.json matches the build's dependencies")
+                .path("run").asText().contains("git diff --exit-code -- flathub/gradle-sources.json"));
+        assertTrue(step(job, "Validate the desktop entry and AppStream metadata").path("run").asText()
+                .contains("flatpak-builder-lint org.flatpak.Builder"));
+        assertFalse(text.contains("secrets."));
+        assertFalse(text.contains("continue-on-error"));
+        assertFalse(text.contains("gh release"));
+    }
+
     private static JsonNode step(JsonNode job, String name) {
         for (JsonNode step : job.path("steps")) {
             if (name.equals(step.path("name").asText())) {

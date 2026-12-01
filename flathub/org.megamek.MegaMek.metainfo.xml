@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+
+  This file is part of MegaMek Launcher, licensed under the GNU General Public
+  License (GPL), version 3 or (at your option) any later version.
+  The metadata in this file is licensed under CC0-1.0.
+
+  AppStream metadata for the Flathub build (org.megamek.MegaMek). The stageFlathub
+  Gradle task fills in the version and the source commit's date.
+-->
+<component type="desktop-application">
+  <id>org.megamek.MegaMek</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>MegaMek Launcher</name>
+  <summary>Install, update and play MegaMek, MekHQ and MegaMekLab</summary>
+  <developer id="org.megamek">
+    <name>The MegaMek Team</name>
+  </developer>
+
+  <description>
+    <p>
+      MegaMek Launcher installs, updates and starts the MegaMek suite, free and open source
+      software for the BattleTech tabletop game:
+    </p>
+    <ul>
+      <li>MegaMek: play battles alone against the computer, or with friends over the internet</li>
+      <li>MekHQ: run a campaign for your own mercenary or house unit</li>
+      <li>MegaMekLab: design units and print record sheets</li>
+    </ul>
+    <p>
+      The launcher downloads and verifies official releases, keeps each installation up to
+      date, and starts every application with its own Java runtime, so no separate Java
+      installation is needed.
+    </p>
+    <p>
+      MegaMek is made by volunteers. It is not affiliated with or endorsed by the owners of the
+      BattleTech trademarks.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">org.megamek.MegaMek.desktop</launchable>
+
+  <url type="homepage">https://megamek.org</url>
+  <url type="bugtracker">https://github.com/MegaMek/mm-launcher/issues</url>
+  <url type="vcs-browser">https://github.com/MegaMek/mm-launcher</url>
+  <url type="faq">https://megamek.org/faq.html</url>
+  <url type="contact">https://megamek.org/community.html</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>A MegaMek battle with DropShips on the tarmac</caption>
+      <image type="source">https://megamek.org/assets/images/screenshots/MM_dropships.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A MekHQ campaign on the StratCon map</caption>
+      <image type="source">https://megamek.org/assets/images/screenshots/MekHQ_Stratcon_CC.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Designing a unit in MegaMekLab</caption>
+      <image type="source">https://megamek.org/assets/images/screenshots/MML_UI_Improvements.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1">
+    <content_attribute id="violence-fantasy">moderate</content_attribute>
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+
+  <categories>
+    <category>Game</category>
+    <category>StrategyGame</category>
+  </categories>
+
+  <releases>
+    <release version="@VERSION@" date="@RELEASE_DATE@" type="stable">
+      <url type="details">https://github.com/MegaMek/mm-launcher/releases/tag/v@VERSION@</url>
+    </release>
+  </releases>
+</component>

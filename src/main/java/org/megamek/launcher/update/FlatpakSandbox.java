@@ -39,7 +39,18 @@ import java.nio.file.Path;
 
 /** Detects the Flatpak build, which Flatpak itself installs and isolates. */
 public final class FlatpakSandbox {
+    /** The Flathub app, which players update through Flathub rather than from a release page. */
+    public static final String FLATHUB_ID = "org.megamek.MegaMek";
+
     private FlatpakSandbox() {
+    }
+
+    public static boolean flathub() {
+        return flathub(System.getenv("FLATPAK_ID"));
+    }
+
+    static boolean flathub(String applicationId) {
+        return FLATHUB_ID.equals(applicationId);
     }
 
     public static boolean active() {
