@@ -3274,7 +3274,7 @@ public final class LauncherFrame extends JFrame {
             applyShowExperimental(requested);
         });
         section.add(experimental);
-        if (launcherUpdates) {
+        if (offersExperimentalLauncherUpdates(launcherUpdates, FlatpakSandbox.flathub())) {
             section.add(Box.createVerticalStrut(guiScale.space("sm")));
             section.add(experimentalLauncherUpdatesCheckbox());
         }
@@ -3294,6 +3294,11 @@ public final class LauncherFrame extends JFrame {
             section.add(check);
         }
         return section;
+    }
+
+    /** Flathub publishes only Core launcher releases, so its app can't offer Experimental ones. */
+    static boolean offersExperimentalLauncherUpdates(boolean launcherUpdates, boolean flathub) {
+        return launcherUpdates && !flathub;
     }
 
     /** Opts this launcher into its own Experimental builds; turning it off waits for Core to catch up. */
@@ -3868,7 +3873,8 @@ public final class LauncherFrame extends JFrame {
 
     /** Copies that can't update in place link a newer release to its page instead. */
     private void checkLauncherRelease(boolean explicit) {
-        boolean experimental = experimentalLauncherUpdates;
+        // The setting is hidden in the Flathub app, but may still be on from before it moved there.
+        boolean experimental = experimentalLauncherUpdates && !FlatpakSandbox.flathub();
         run(I18n.getTextAt(BUNDLE, "LauncherFrame.checkingLauncherRelease"),
                 () -> launcherUpdater.checkRelease(experimental),
                 release -> curtain.whenUncovered(() -> {
@@ -3892,10 +3898,19 @@ public final class LauncherFrame extends JFrame {
     }
 
     static boolean confirmLauncherDownload(Window owner, GuiScale scale, LauncherSelfUpdate.Release release) {
-        return LauncherAlertDialog.showConfirm(owner, scale,
-                I18n.getTextAt(BUNDLE, "LauncherFrame.updateMegaMekLauncher"),
+        String title = I18n.getTextAt(BUNDLE, "LauncherFrame.updateMegaMekLauncher");
+        if (FlatpakSandbox.flathub()) {
+            LauncherAlertDialog.showMessage(owner, scale, title, launcherFlathubUpdatePrompt(release.version()));
+            return false;
+        }
+        return LauncherAlertDialog.showConfirm(owner, scale, title,
                 launcherDownloadPrompt(release.version(), FlatpakSandbox.active()),
                 I18n.getTextAt(BUNDLE, "LauncherFrame.openReleasePage"));
+    }
+
+    static String launcherFlathubUpdatePrompt(String version) {
+        return I18n.getFormattedTextAt(BUNDLE, "LauncherFrame.launcherFlathubUpdatePrompt", version,
+                FlatpakSandbox.FLATHUB_ID);
     }
 
     static String launcherDownloadPrompt(String version, boolean flatpak) {

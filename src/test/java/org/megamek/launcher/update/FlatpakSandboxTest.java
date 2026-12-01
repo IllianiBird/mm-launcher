@@ -55,4 +55,12 @@ class FlatpakSandboxTest {
         assertFalse(FlatpakSandbox.active(null, absent));
         assertFalse(FlatpakSandbox.active(" ", absent));
     }
+
+    @Test
+    void onlyTheFlathubApplicationIdIdentifiesFlathub() {
+        assertTrue(FlatpakSandbox.flathub("org.megamek.MegaMek"));
+        assertFalse(FlatpakSandbox.flathub("org.megamek.launcher"));
+        assertFalse(FlatpakSandbox.flathub("org.megamek.megamek"));
+        assertFalse(FlatpakSandbox.flathub(null));
+    }
 }

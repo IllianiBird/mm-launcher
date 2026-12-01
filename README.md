@@ -416,8 +416,66 @@ Every Flatpak run has its own process list, so process IDs cannot show whether a
 Games started in Flatpak instead hold a lock file for as long as they run; see
 [the update contract](docs/real-update-contract.md#launchupdate-coordination-and-limitation).
 
-Flathub would require a from-source build (OpenJDK 21 SDK extension and offline
-Gradle dependencies) instead of this repackaged archive.
+The [Flathub build](#flathub) replaces this bundle once it is published.
+
+### Flathub
+
+Flathub's `org.megamek.MegaMek` app, which used to install MegaMek alone, becomes the launcher. The
+ID stays the same because Flathub doesn't allow renaming it, so existing players receive the
+launcher as an ordinary update. Flathub builds from source, so the [`flathub/`](flathub) folder holds
+what its manifest needs:
+
+| File | Purpose |
+| --- | --- |
+| `org.megamek.MegaMek.desktop` | Desktop entry. |
+| `org.megamek.MegaMek.metainfo.xml` | AppStream metadata. `stageFlathub` fills in the version and the source commit's date. |
+| `mm-launcher` | Starts the launcher with the OpenJDK 21 SDK extension's Java in `/app/jre`. |
+| `gradle-sources.json` | Every Maven artifact the build downloads, with SHA-512 hashes, for flatpak-builder to fetch before the offline build. |
+| `offline.init.gradle.kts` | Makes Gradle resolve plugins and dependencies only from `offline-repository/`. |
+| `sources.init.gradle.kts` | Regenerates `gradle-sources.json`. |
+
+`./gradlew stageFlathub` writes the complete `/app` layout (launcher jars, `bin/mm-launcher`, desktop
+entry, metainfo, icons and licenses) to `build/packaging/flathub/app`. It is not part of `build`. The
+release date comes from `git log`; a source without Git metadata must set `SOURCE_DATE_EPOCH`.
+
+The manifest lives in [flathub/org.megamek.MegaMek](https://github.com/flathub/org.megamek.MegaMek).
+Flathub doesn't accept AI-generated or AI-assisted manifests, pull requests or pull request text,
+so a maintainer writes and submits them. It needs:
+
+- The `org.freedesktop.Platform` runtime and SDK, and the
+  `org.freedesktop.Sdk.Extension.openjdk21` SDK extension. The extension's `install.sh` copies its Java
+  runtime to `/app/jre`, which the wrapper and every game use.
+- Three sources: this repository as a `git` source pinned to a release tag and commit, the Gradle
+  distribution from `gradle/wrapper/gradle-wrapper.properties` with its SHA-256, and a copy of
+  `flathub/gradle-sources.json` from the same tag.
+- A build that runs that Gradle distribution with the extension's `JAVA_HOME` as
+  `gradle --offline -I flathub/offline.init.gradle.kts stageFlathub`, then copies
+  `build/packaging/flathub/app/.` into `/app`.
+- The same `finish-args` as [`flatpak/org.megamek.launcher.yml`](flatpak/org.megamek.launcher.yml).
+- `x-checker-data` on the git source that follows
+  `https://api.github.com/repos/MegaMek/mm-launcher/releases/latest`. That endpoint never returns
+  experimental prereleases, which Flathub must not ship. Flathub's bot then opens an update pull
+  request after each stable release.
+
+A release whose `gradle-sources.json` changed also needs the new copy in that pull request, or the
+offline build fails. Releases that keep their dependencies don't.
+
+After changing a plugin or dependency, regenerate the file and commit it:
+
+```bash
+./gradlew -I flathub/sources.init.gradle.kts flatpakGradleGenerator --no-configuration-cache
+```
+
+The **Launcher Flathub readiness** workflow runs on x64 and arm64, the architectures Flathub builds.
+It fails if `gradle-sources.json` is stale, downloads only the listed artifacts with
+[`scripts/launcher_flathub.py`](scripts/launcher_flathub.py), runs `stageFlathub` offline with an
+empty Gradle cache, validates the desktop entry and metainfo with `desktop-file-validate` and
+Flathub's `flatpak-builder-lint`, and starts the staged launcher. It publishes nothing.
+
+Inside the Flathub app the launcher can't update itself either. When a newer stable release exists it
+tells players to update from their software app or with `flatpak update org.megamek.MegaMek`. Flathub
+ships only Core releases, so the app hides the **Get Experimental launcher updates** setting and
+ignores it if it was turned on before. Showing Experimental game releases is unaffected.
 
 ## Per-application Home and installation management
 

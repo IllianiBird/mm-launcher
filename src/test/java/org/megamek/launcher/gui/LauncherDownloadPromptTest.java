@@ -50,6 +50,23 @@ class LauncherDownloadPromptTest {
     }
 
     @Test
+    void flathubPlayersAreToldToUpdateThroughFlathub() {
+        String prompt = LauncherFrame.launcherFlathubUpdatePrompt("0.15.0");
+
+        assertTrue(prompt.contains("Version 0.15.0 is available"), prompt);
+        assertTrue(prompt.contains("flatpak update org.megamek.MegaMek"), prompt);
+        assertFalse(prompt.contains("flatpak install"), "Flathub players never install bundles by hand");
+        assertFalse(prompt.contains("release page"), prompt);
+    }
+
+    @Test
+    void onlyFlathubHidesTheExperimentalLauncherUpdatesSetting() {
+        assertTrue(LauncherFrame.offersExperimentalLauncherUpdates(true, false));
+        assertFalse(LauncherFrame.offersExperimentalLauncherUpdates(true, true));
+        assertFalse(LauncherFrame.offersExperimentalLauncherUpdates(false, false));
+    }
+
+    @Test
     void otherCopiesKeepThePortableGuidance() {
         String prompt = LauncherFrame.launcherDownloadPrompt("0.15.0", false);
 
