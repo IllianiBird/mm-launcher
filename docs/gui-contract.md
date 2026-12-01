@@ -237,7 +237,7 @@ hidden when the window is too small for it to fit over the artwork. Remote artic
 rendered in the launcher and news loading never delays navigation.
 
 Home offers three community links: **Join Discord** opens the MegaMek Discord invitation,
-**Play online** opens megamek.games, which lists public MegaMek servers, and **Report a bug** opens
+**Play online** opens the dedicated servers page on megamek.org, and **Report a bug** opens
 the bug report helper. On the managed home they
 sit on the right of the Installations/Settings row, which stays centered; when the window is too
 narrow for both, the links move centered below that row so the buttons never wrap or clip. The
