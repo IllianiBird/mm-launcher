@@ -334,7 +334,13 @@ These are one-time owner actions in the Azure portal; this repository does not p
    name becomes the publisher Windows shows.
 3. Register an **Entra application** for CI. Add a federated credential for GitHub Actions with
    entity type **Environment**, environment `windows-signing` and the repository that runs the
-   workflows. The subject is `repo:<owner>/mm-launcher:environment:windows-signing`.
+   workflows. The subject must match the one GitHub issues. This repository uses GitHub's
+   immutable subject format, which adds the owner and repository IDs:
+   `repo:MegaMek@13810529/mm-launcher@1389647105:environment:windows-signing`. Keep the
+   portal's ID-based suggestion; the name-only `repo:MegaMek/mm-launcher:...` form fails the
+   Azure login with `AADSTS70021`. For a fork, read its prefix from
+   `GET /repos/<owner>/<repo>/actions/oidc/customization/sub` (`sub_claim_prefix`) and append
+   `:environment:windows-signing`.
 4. Grant that application the **Artifact Signing Certificate Profile Signer** role on the
    certificate profile (or the account). It needs no other role and no subscription access.
 5. In GitHub, create the `windows-signing` environment and limit its deployment branches to
@@ -343,6 +349,20 @@ These are one-time owner actions in the Azure portal; this repository does not p
 
 Both Core and Experimental releases are signed with the same certificate profile, so they share
 one publisher name and one SmartScreen reputation.
+
+#### Current setup
+
+| Item | Value |
+| --- | --- |
+| Validation | Public, individual developer (the project lead) |
+| Signing account | `megameksigning` in resource group `megamek-signing`, East US, Basic tier |
+| Certificate profile | `MegaMekLauncher` (Public Trust) |
+| Publisher | `David Nawton`; Windows shows this personal legal name, not a team name |
+| Entra app | `mm-launcher-signing`, with only the Certificate Profile Signer role and no client secret |
+
+Do not delete or recreate the certificate profile: SmartScreen reputation builds on it, and a new
+profile starts from none. Showing an organization name instead would need an organization
+validation of a registered legal entity and a new profile.
 
 #### Repository Actions variables
 
@@ -356,7 +376,7 @@ All values are variables; no secret is stored.
 | `AZURE_SIGNING_ENDPOINT` | `https://<region>.codesigning.azure.net` |
 | `AZURE_SIGNING_ACCOUNT` | Artifact Signing account name |
 | `AZURE_SIGNING_PROFILE` | Certificate profile name |
-| `WINDOWS_SIGNING_PUBLISHER` | The certificate subject's exact common name, for example `MegaMek` |
+| `WINDOWS_SIGNING_PUBLISHER` | The certificate subject's exact common name, for example `David Nawton` |
 
 Release preparation validates every value before creating a candidate and captures them as job
 outputs, so changing variables during a run does not change that run's identity or publisher.
