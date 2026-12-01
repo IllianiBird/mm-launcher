@@ -92,7 +92,7 @@ public final class LauncherFrame extends JFrame {
     private static final DateTimeFormatter NEWS_DATE =
             DateTimeFormatter.ofPattern("MMM d, uuuu", Locale.ENGLISH);
     static final String DISCORD_INVITE_URL = "https://discord.gg/megamek";
-    static final String PLAY_ONLINE_URL = "https://megamek.games/";
+    static final String PLAY_ONLINE_URL = "https://megamek.org/dedicated-servers/";
     static final String MEKBAY_URL = "https://mekbay.com/";
     static final String FIRST_CORE_BUILD = "0.51.1";
     static final String RETIRED_CHANNEL_STATUS = I18n.getTextAt(BUNDLE, "LauncherFrame.retiredChannelStatus");
@@ -3660,7 +3660,7 @@ public final class LauncherFrame extends JFrame {
         online.getAccessibleContext().setAccessibleDescription(
                 I18n.getTextAt(BUNDLE, "LauncherFrame.playOnlineDescription"));
         online.addActionListener(event -> openWebsite(
-                java.net.URI.create(PLAY_ONLINE_URL), "megamek.games"));
+                java.net.URI.create(PLAY_ONLINE_URL), "megamek.org"));
         return List.of(discord, online);
     }
 
