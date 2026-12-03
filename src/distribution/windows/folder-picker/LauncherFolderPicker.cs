@@ -101,8 +101,9 @@ namespace MegaMek.Launcher.Installer
             }
         }
 
-        // The launcher always gets its own folder: jpackage's uninstall removes
-        // INSTALLDIR recursively, so it must never be a folder the user shares.
+        // The launcher always gets its own folder: its installer owns INSTALLDIR, and
+        // launchers up to 0.14.43 remove it recursively on uninstall and upgrade, so it
+        // must never be a folder the user shares.
         public static string InstallFolderFor(string picked)
         {
             string trimmed = picked.TrimEnd('\\');
@@ -113,8 +114,8 @@ namespace MegaMek.Launcher.Installer
             return trimmed + "\\" + LauncherFolderName + "\\";
         }
 
-        // Uninstall deletes the install folder recursively, so it must never hold the
-        // launcher's own settings or anybody else's files. Returns null when it is safe.
+        // The install folder belongs to the installer, so it must never hold the launcher's
+        // own settings or anybody else's files. Returns null when it is safe.
         public static string FolderProblem(string installFolder, string localAppData,
             params string[] currentInstallDirs)
         {
@@ -151,8 +152,9 @@ namespace MegaMek.Launcher.Installer
                     return null;
                 }
             }
-            return target + "\n\nThis folder already has other files in it. Uninstalling the "
-                + "launcher would delete them, so setup needs a new or empty folder.\n\n"
+            return target + "\n\nThis folder already has other files in it. Updating or "
+                + "uninstalling the launcher can remove what is in its folder, so setup needs "
+                + "a new or empty folder.\n\n"
                 + "Choose another folder.";
         }
 

@@ -45,6 +45,7 @@ import org.megamek.launcher.channel.QuickInstallOption;
 import org.megamek.launcher.channel.QuickInstallSnapshot;
 import org.megamek.launcher.channel.SuiteTestData;
 import org.megamek.launcher.gui.LauncherServices;
+import org.megamek.launcher.internationalization.LocalizedIOException;
 import org.megamek.launcher.launch.JavaRuntime;
 import org.megamek.launcher.launch.ApplicationLauncher;
 import org.megamek.launcher.launch.LaunchOptions;
@@ -53,6 +54,7 @@ import org.megamek.launcher.operation.OperationContext;
 import org.megamek.launcher.operation.OperationPhase;
 import org.megamek.launcher.operation.OperationType;
 import org.megamek.launcher.registry.InstallationRecord;
+import org.megamek.launcher.registry.ProgramFolderProperty;
 import org.megamek.launcher.registry.RegistryData;
 import org.megamek.launcher.registry.RegistryStore;
 import org.megamek.launcher.release.OfficialRepository;
@@ -354,6 +356,45 @@ class NormalInstallServiceTest {
         Files.writeString(parent.resolve("MegaMek Core (2)"), "not a folder");
         assertEquals(parent.resolve("MegaMek Core (3)"),
                 NormalInstallService.availableFolder(parent, "MegaMek Core"));
+    }
+
+    @Test
+    void suggestionSkipsTheFolderOfARegisteredCopyThatWentMissing() throws Exception {
+        Fixture fixture = fixture("6.07.08.1");
+        Path games = Files.createDirectory(temp.resolve("games"));
+        NormalInstallService.Plan plan = fixture.launcherServices.prepareNormalInstall(
+                games.resolve("MekHQ Core"));
+        fixture.launcherServices.installNormal(plan, quiet(),
+                OperationContext.none(OperationType.FRESH_INSTALL));
+        Files.move(games.resolve("MekHQ Core"), temp.resolve("deleted"));
+
+        Path suggested = fixture.launcherServices.normalInstallDestination(
+                OfficialRepository.MEKHQ, FollowChannel.CORE);
+        assertEquals(games.resolve("MekHQ Core (2)"), suggested,
+                "the missing copy's folder stays reserved, so planning would refuse it");
+        assertEquals(games.resolve("MekHQ Core (2)"),
+                fixture.launcherServices.availableInstallFolder(games, "MekHQ Core"));
+        assertEquals(games.resolve("MegaMek Core"),
+                fixture.launcherServices.availableInstallFolder(games, "MegaMek Core"));
+        fixture.launcherServices.prepareNormalInstall(suggested);
+    }
+
+    @Test
+    void installsInsideTheLauncherProgramFolderAreRefusedBeforeDownloading() throws Exception {
+        Fixture fixture = fixture("6.07.08.1");
+        Path program = Files.createDirectory(temp.resolve("MegaMek Launcher"));
+        try (ProgramFolderProperty ignored = ProgramFolderProperty.set(program)) {
+            IOException error = assertThrows(LocalizedIOException.class,
+                    () -> fixture.launcherServices.prepareNormalInstall(
+                            program.resolve("MekHQ Core")));
+            assertTrue(error.getMessage().contains(program.toString()), error.getMessage());
+            assertEquals(fixture.state.resolve("installations").resolve("MegaMek Core"),
+                    fixture.service.defaultDestination(
+                            OfficialRepository.MEGAMEK, FollowChannel.CORE, program),
+                    "a remembered parent inside the launcher folder is never suggested");
+        }
+        assertEquals(0, fixture.transport.binaryRequests);
+        assertFalse(Files.exists(program.resolve("MekHQ Core"), LinkOption.NOFOLLOW_LINKS));
     }
 
     @Test

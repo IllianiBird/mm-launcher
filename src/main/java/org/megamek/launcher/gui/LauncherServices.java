@@ -277,6 +277,14 @@ public class LauncherServices {
         return normalInstalls.defaultDestination(repository, channel, rememberedInstallParent());
     }
 
+    /**
+     * {@code parent/base}, or its first numbered sibling not on disk and not owned by a
+     * registered copy whose folder went missing.
+     */
+    public Path availableInstallFolder(Path parent, String base) {
+        return normalInstalls.availableDestination(parent, base);
+    }
+
     private Path rememberedInstallParent() {
         try {
             String parent = settings.read().installParent();

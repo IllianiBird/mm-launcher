@@ -41,6 +41,7 @@ import org.megamek.launcher.operation.OperationPhase;
 import org.megamek.launcher.operation.OperationType;
 import org.megamek.launcher.onboarding.InstallationInspector;
 import org.megamek.launcher.registry.InstallationRecord;
+import org.megamek.launcher.registry.LauncherProgramFolder;
 import org.megamek.launcher.registry.RegistryData;
 import org.megamek.launcher.registry.RegistryStore;
 import org.megamek.launcher.update.OwnershipPolicy;
@@ -231,6 +232,7 @@ public final class FreshInstaller {
             throw new IOException("destination must be wholly nonexistent (even an empty folder is refused): "
                     + target + "; use register-existing for an extracted copy");
         }
+        LauncherProgramFolder.requireOutside(target);
         if (name == null || name.isBlank() || name.length() > 120
                 || name.chars().anyMatch(Character::isISOControl)) {
             throw new IOException("installation name must be 1-120 printable characters");

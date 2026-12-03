@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.megamek.launcher.channel.ChannelPreferenceStore;
 import org.megamek.launcher.channel.FollowChannel;
+import org.megamek.launcher.internationalization.LocalizedIOException;
 import org.megamek.launcher.launch.ApplicationLauncher;
 import org.megamek.launcher.launch.JavaRuntime;
 import org.megamek.launcher.launch.LaunchOptions;
@@ -17,6 +18,7 @@ import org.megamek.launcher.onboarding.InstallationInspector;
 import org.megamek.launcher.operation.OperationContext;
 import org.megamek.launcher.operation.OperationType;
 import org.megamek.launcher.registry.InstallationRecord;
+import org.megamek.launcher.registry.ProgramFolderProperty;
 import org.megamek.launcher.registry.RegistryData;
 import org.megamek.launcher.registry.RegistryStore;
 import org.megamek.launcher.release.OfficialRepository;
@@ -273,6 +275,44 @@ class RenamedInstallationFolderTest {
         try (Stream<Path> files = Files.list(metadata(services))) {
             assertTrue(files.noneMatch(file -> file.getFileName().toString()
                     .contains(".relocated-to.")));
+        }
+    }
+
+    @Test
+    void refusesToRegisterOrLocateACopyInsideTheLauncherProgramFolder() throws Exception {
+        LauncherServices services = services();
+        Path program = Files.createDirectories(temp.resolve("MegaMek Launcher"));
+        Path inside = suite(program.resolve("MegaMek"), "1.0.0");
+        Path outside = suite(temp.resolve("games").resolve("MegaMek"), "1.0.0");
+        InstallationRecord installed;
+        try (ProgramFolderProperty ignored = ProgramFolderProperty.set(program)) {
+            assertThrows(LocalizedIOException.class, () -> services.register("MegaMek", inside));
+            assertTrue(services.readRegistry().installations().isEmpty());
+
+            installed = services.register("MegaMek", outside);
+            deleteTree(outside);
+            assertThrows(LocalizedIOException.class,
+                    () -> services.relocate(installed, inside, CONTEXT));
+        }
+        assertEquals(java.util.List.of(installed), services.readRegistry().installations());
+    }
+
+    @Test
+    void aCopyAlreadyInsideTheProgramFolderStaysListedAndCanBeLocatedOutOfIt()
+            throws Exception {
+        LauncherServices services = services();
+        Path program = Files.createDirectories(temp.resolve("MegaMek Launcher"));
+        Path inside = suite(program.resolve("MegaMek"), "1.0.0");
+        InstallationRecord installed = services.register("MegaMek", inside);
+        Path moved = temp.resolve("games").resolve("MegaMek");
+        Files.createDirectories(moved.getParent());
+        Files.move(inside, moved);
+
+        try (ProgramFolderProperty ignored = ProgramFolderProperty.set(program)) {
+            assertTrue(status(services, installed).missing(),
+                    "an earlier launcher accepted this folder; it must still be listed");
+            InstallationRecord located = services.relocate(installed, moved, CONTEXT);
+            assertEquals(moved.toRealPath().toString(), located.canonicalRoot());
         }
     }
 

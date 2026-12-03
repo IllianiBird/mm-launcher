@@ -41,6 +41,7 @@ import org.megamek.launcher.channel.QuickInstallOption;
 import org.megamek.launcher.diagnostics.OperationLogStore;
 import org.megamek.launcher.operation.OperationContext;
 import org.megamek.launcher.registry.InstallationRecord;
+import org.megamek.launcher.registry.LauncherProgramFolder;
 import org.megamek.launcher.registry.RegistryData;
 import org.megamek.launcher.registry.RegistryStore;
 import org.megamek.launcher.release.FreshInstaller;
@@ -147,11 +148,42 @@ public final class NormalInstallService {
         FollowChannel channel = requireAllowedChannel(requestedChannel);
         String folder = defaultFolderName(repository, channel);
         Path usable = usablePreferredParent(preferredParent);
-        if (usable != null) return availableFolder(usable, folder);
+        if (usable != null) return availableDestination(usable, folder);
         Path preferred = installLocations.destination(registry, folder);
         Path parent = preferred.getParent();
         return parent == null ? preferred
-                : availableFolder(parent, preferred.getFileName().toString());
+                : availableDestination(parent, preferred.getFileName().toString());
+    }
+
+    /**
+     * Like {@link #availableFolder(Path, String)}, but also skips a folder that a registered copy
+     * still owns while it is missing from disk, since planning would refuse it.
+     */
+    public Path availableDestination(Path parent, String base) {
+        List<Path> registered = registeredRootsOrEmpty();
+        String name = firstAvailable(base, " (", candidate -> {
+            Path folder = parent.resolve(candidate);
+            if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) return true;
+            Path normalized = folder.toAbsolutePath().normalize();
+            for (Path root : registered) {
+                if (root.startsWith(normalized)) return true;
+            }
+            return false;
+        });
+        return parent.resolve(name);
+    }
+
+    /** Best effort: an unreadable registry only loses the hint, and planning reports it. */
+    private List<Path> registeredRootsOrEmpty() {
+        try {
+            List<Path> roots = new ArrayList<>();
+            for (InstallationRecord record : snapshot().data().installations()) {
+                roots.add(Path.of(record.canonicalRoot()).toAbsolutePath().normalize());
+            }
+            return roots;
+        } catch (IOException | RuntimeException unreadable) {
+            return List.of();
+        }
     }
 
     /** The platform folder that holds default installs; nothing is created. */
@@ -165,6 +197,9 @@ public final class NormalInstallService {
         try {
             Path parent = StrictPathSafety.requireDirectory(preferredParent,
                     "remembered install parent");
+            if (LauncherProgramFolder.overlaps(parent, LauncherProgramFolder.current())) {
+                return null;
+            }
             return Files.isWritable(parent) ? parent : null;
         } catch (IOException | RuntimeException ignored) {
             return null;
@@ -428,6 +463,7 @@ public final class NormalInstallService {
             throw new IOException("destination must be wholly nonexistent, including empty "
                     + "folders; choose another folder or import the existing copy");
         }
+        LauncherProgramFolder.requireOutside(target);
         Path registryParent = registry.getParent();
         if (registryParent == null) throw new IOException("registry has no parent");
         Path receipts = new ReceiptStore().metadataDirectory(registry);

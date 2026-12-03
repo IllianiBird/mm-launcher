@@ -34,8 +34,11 @@
 
 <!-- jpackage/WiX 3 UI override. Per-user install; the user may choose the parent
      folder, and the launcher always installs into its own "MegaMek Launcher"
-     subfolder because jpackage's RemoveFolderEx deletes INSTALLDIR recursively
-     on uninstall. -->
+     subfolder because the installer owns INSTALLDIR. jpackage's RemoveFolderEx
+     deleted INSTALLDIR recursively on uninstall: launchers up to 0.14.43 shipped
+     it, the remove-recursive-folder-removal.ps1 build step strips it from new
+     MSIs, and DisableOldRecursiveRemoval below stops an upgraded old version's
+     uninstall from running it. -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
     <Binary Id="LauncherWizardDialog" SourceFile="$(env.MM_LAUNCHER_ART_DIR)/wizard-dialog.bmp"/>
@@ -66,6 +69,16 @@
             SourceFile="$(env.MM_LAUNCHER_CA_DIR)/LauncherFolderPicker.CA.dll"/>
     <CustomAction Id="LauncherPickFolder" BinaryKey="LauncherPickerCA"
                   DllEntry="PickInstallFolder" Execute="immediate" Return="ignore"/>
+    <!-- Immediate, so it runs before RemoveExistingProducts starts the old version's
+         uninstall, whose AppSearch reads its RM_RF* registry value to pick the folder
+         to delete recursively. Without the value, that WixRemoveFoldersEx action (marked
+         to continue on error) finds no folder. Native WixQuietExec64, not a DTF action:
+         DTF must unpack into TEMP, which the execute sequence's custom action server
+         cannot write in per-user installs. Return="ignore": never abort setup. -->
+    <CustomAction Id="SetDisableOldRecursiveRemovalCommand" Property="WixQuietExec64CmdLine"
+                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;Remove-ItemProperty 'HKCU:\Software\MegaMek\MegaMek Launcher\*' -Name RM_RF* -EA 0&quot;"/>
+    <CustomAction Id="DisableOldRecursiveRemoval" BinaryKey="WixCA"
+                  DllEntry="WixQuietExec64" Execute="immediate" Return="ignore"/>
     <DirectoryRef Id="TARGETDIR">
       <Component Id="DesktopOptOutPreference" Guid="8B67C1E0-7B4B-4DC3-95D0-F19EBA63BB36">
         <Condition>NOT JP_INSTALL_DESKTOP_SHORTCUT</Condition>
@@ -107,6 +120,14 @@
            UI choice wins in interactive installs; silent upgrades read the old marker. -->
       <Custom Action="RestoreDesktopOptOut" After="AppSearch">
         LAUNCHER_DESKTOP_OPTOUT = 1 AND UILevel &lt; 5 AND NOT Installed
+      </Custom>
+      <!-- remove-recursive-folder-removal.ps1 checks that this still precedes
+           RemoveExistingProducts after schedule-upgrade-removal.ps1 moves it. -->
+      <Custom Action="SetDisableOldRecursiveRemovalCommand" Before="DisableOldRecursiveRemoval">
+        NOT REMOVE
+      </Custom>
+      <Custom Action="DisableOldRecursiveRemoval" Before="RemoveExistingProducts">
+        NOT REMOVE
       </Custom>
     </InstallExecuteSequence>
     <CustomAction Id="SetLauncherTarget" Property="WixShellExecTarget"
@@ -186,7 +207,7 @@
                  Text="{\LauncherHint}!(loc.MmlUiWelcomeGamesHint)"/>
         <!-- The custom action shows the standard Windows folder dialog and always
              returns a dedicated "MegaMek Launcher" folder inside the user's pick:
-             jpackage's uninstall removes INSTALLDIR recursively. -->
+             the installer owns INSTALLDIR. -->
         <Control Id="ChangeFolder" Type="PushButton" X="409" Y="102" Width="66" Height="18"
                  Text="!(loc.MmlUiButtonChange)">
           <Publish Event="DoAction" Value="LauncherPickFolder" Order="1">1</Publish>
