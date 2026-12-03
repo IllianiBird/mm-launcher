@@ -293,11 +293,13 @@ class WindowsInstallerUiTest {
         assertEquals("WixQuietExec64CmdLine", command.getAttribute("Property"));
         String value = command.getAttribute("Value");
         assertTrue(value.startsWith("\"[System64Folder]WindowsPowerShell\\v1.0\\powershell.exe\""));
-        assertTrue(value.contains("$k='HKCU:\\Software\\MegaMek\\MegaMek Launcher\\*'"),
-                "jpackage records INSTALLDIR in RM_RF* values under per-version HKCU keys");
-        assertTrue(value.contains("rp $k RM_RF* -EA Stop"));
-        assertTrue(value.contains("exit ($t -and (@((gi $k -EA Stop).Property) -like 'RM_RF*'))"),
-                "Setup must verify that no value remains");
+        assertTrue(value.contains("$p='HKCU:\\Software\\MegaMek\\MegaMek Launcher';"
+                        + "$t=Test-Path $p;"),
+                "jpackage records INSTALLDIR in RM_RF* values under per-version HKCU keys; "
+                        + "a wildcard Test-Path would treat an unlistable key as missing");
+        assertTrue(value.contains("rp $p\\* RM_RF* -EA Stop"));
+        assertTrue(value.contains("exit ($t -and ((gci $p -EA Stop).Property -like 'RM_RF*'))"),
+                "Setup must list the version keys and verify that no value remains");
         String powershell = value.substring(value.indexOf("-Command"));
         assertFalse(powershell.matches(".*[\\[\\]{}].*"),
                 "MSI formatting would rewrite [ ] and { } in the command");

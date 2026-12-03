@@ -93,8 +93,9 @@ custom action first deletes the `RM_RF*` values under each
 `WixRemoveFoldersEx` action, which continues on error, finds no folder to recurse into.
 It runs PowerShell through WiX's native `WixQuietExec64`, because a DTF custom action
 cannot unpack itself in the execute sequence, which silent self-updates rely on. It fails
-closed: if PowerShell can't start, a value can't be deleted or read back, or one remains,
-setup stops before anything is uninstalled. A missing launcher key counts as success.
+closed: if PowerShell can't start, the launcher key can't be listed, a value can't be
+deleted or read back, or one remains, setup stops before anything is uninstalled. Only a
+missing launcher key counts as success; an unreadable one does not.
 The build script and CI both check that no rows remain and that the action runs before
 `RemoveExistingProducts` and is not marked to continue on error. The launcher itself refuses
 to install, import or locate a game inside, or around, its own program folder on every

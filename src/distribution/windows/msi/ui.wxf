@@ -75,12 +75,14 @@
          to continue on error) finds no folder. Native WixQuietExec64, not a DTF action:
          DTF must unpack into TEMP, which the execute sequence's custom action server
          cannot write in per-user installs. Fails closed: PowerShell exits nonzero when
-         it cannot start, delete or read back a value, or any RM_RF* value remains, and
-         Return="check" then ends setup before anything is uninstalled. No launcher key
-         means nothing to remove. MSI formatting reserves [ ] and { }, and the command
-         must fit the 255-character CustomAction target. -->
+         it cannot start, list the launcher key, delete or read back a value, or any
+         RM_RF* value remains, and Return="check" then ends setup before anything is
+         uninstalled. Only a missing launcher key counts as nothing to remove: Test-Path
+         on the key itself reports an unreadable key as present, whereas a wildcard path
+         would silently match nothing. MSI formatting reserves [ ] and { }, and the
+         command must fit the 255-character CustomAction target. -->
     <CustomAction Id="SetDisableOldRecursiveRemovalCommand" Property="WixQuietExec64CmdLine"
-                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$k='HKCU:\Software\MegaMek\MegaMek Launcher\*';$t=Test-Path $k;$null=$t -and (rp $k RM_RF* -EA Stop);exit ($t -and (@((gi $k -EA Stop).Property) -like 'RM_RF*'))&quot;"/>
+                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$p='HKCU:\Software\MegaMek\MegaMek Launcher';$t=Test-Path $p;$null=$t -and (rp $p\* RM_RF* -EA Stop);exit ($t -and ((gci $p -EA Stop).Property -like 'RM_RF*'))&quot;"/>
     <CustomAction Id="DisableOldRecursiveRemoval" BinaryKey="WixCA"
                   DllEntry="WixQuietExec64" Execute="immediate" Return="check"/>
     <DirectoryRef Id="TARGETDIR">
