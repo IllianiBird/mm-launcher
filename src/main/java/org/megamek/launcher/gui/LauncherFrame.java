@@ -2884,10 +2884,14 @@ public final class LauncherFrame extends JFrame {
             left.add(releasesSection(utilityButtons));
             left.add(Box.createVerticalStrut(guiScale.space("lg")));
             JPanel java = settingsSection("GameJava", I18n.getTextAt(BUNDLE, "LauncherFrame.gameJava"));
-            JLabel runtime = new JLabel(I18n.getFormattedTextAt(BUNDLE, "LauncherFrame.javaVersion",
-                    String.valueOf(launcherSettings.defaultJavaFeature())));
+            IOException javaProblem = launcherSettings.defaultJavaProblem();
+            JLabel runtime = new JLabel(javaProblem == null
+                    ? I18n.getFormattedTextAt(BUNDLE, "LauncherFrame.javaVersion",
+                            String.valueOf(launcherSettings.defaultJavaFeature()))
+                    : I18n.getTextAt(BUNDLE, "LauncherFrame.gameJavaUnavailable"));
             runtime.setName("defaultJavaStatus");
-            runtime.setForeground(FirstLaunchPanel.TEXT);
+            runtime.setForeground(javaProblem == null ? FirstLaunchPanel.TEXT : LauncherTheme.WARNING);
+            if (javaProblem != null) runtime.setToolTipText(errorDetail(javaProblem));
             runtime.setAlignmentX(Component.LEFT_ALIGNMENT);
             java.add(runtime);
             java.add(Box.createVerticalStrut(guiScale.space("xs")));
