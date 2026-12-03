@@ -57,8 +57,8 @@ The MSI keeps the permanent upgrade UUID and the per-user default binary directo
 **Change…** button that runs an immediate WiX DTF custom action (built by the
 `windowsInstallerFolderPicker` Gradle task from `src/distribution/windows/folder-picker`)
 showing the standard Windows folder dialog. The result is always a dedicated
-`MegaMek Launcher` folder inside the user's pick, because jpackage's uninstall
-removes `INSTALLDIR` recursively; folders the user cannot write to without
+`MegaMek Launcher` folder inside the user's pick, because the installer owns
+`INSTALLDIR`; folders the user cannot write to without
 elevation are rejected, and so is any pick that overlaps the launcher's own state
 folders under `%LOCALAPPDATA%` (`MegaMek Launcher` or legacy `MegaMek`) or that already
 holds other files, unless it is the current or recorded install (or a launcher in the
@@ -82,6 +82,24 @@ jpackage's `RemoveExistingProducts` from before `CostInitialize` to right after
 `InstallInitialize` (`src/distribution/windows/schedule-upgrade-removal.ps1`), so the
 previous version is removed inside the installation transaction: a failed upgrade
 rolls back to the previous launcher's files instead of leaving none. CI verifies it.
+jpackage also adds a WiX `RemoveFolderEx` row that deletes `INSTALLDIR` recursively on
+uninstall, and an upgrade uninstalls the previous version, so launchers up to 0.14.43
+deleted everything a player had put in the launcher folder, games included. The build
+deletes those rows (`src/distribution/windows/remove-recursive-folder-removal.ps1`);
+Windows Installer still removes the files it installed. Because an upgrade runs the
+previous version's own cached uninstall, the immediate `DisableOldRecursiveRemoval`
+custom action first deletes the `RM_RF*` values under each
+`HKCU\Software\MegaMek\MegaMek Launcher\<version>` key; without them the old
+`WixRemoveFoldersEx` action, which continues on error, finds no folder to recurse into.
+It runs PowerShell through WiX's native `WixQuietExec64`, because a DTF custom action
+cannot unpack itself in the execute sequence, which silent self-updates rely on. It fails
+closed: if PowerShell can't start, the launcher key can't be listed, a value can't be
+deleted or read back, or one remains, setup stops before anything is uninstalled. Only a
+missing launcher key counts as success; an unreadable one does not.
+The build script and CI both check that no rows remain and that the action runs before
+`RemoveExistingProducts` and is not marked to continue on error. The launcher itself refuses
+to install, import or locate a game inside, or around, its own program folder on every
+platform, and never suggests a folder inside a game folder or its own folder.
 An interactive upgrade may change that choice on Welcome. Removing the MSI
 removes only its owned shortcut and preference component, not unrelated desktop
 entries. The Start menu shortcut is independent. The interactive completion

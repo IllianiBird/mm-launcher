@@ -35,6 +35,8 @@ package org.megamek.launcher.release;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.megamek.launcher.internationalization.LocalizedIOException;
+import org.megamek.launcher.registry.ProgramFolderProperty;
 import org.megamek.launcher.registry.RegistryData;
 import org.megamek.launcher.registry.RegistryStore;
 import org.megamek.launcher.update.ReceiptStore;
@@ -83,6 +85,23 @@ class ProvenanceInstallTest {
             assertFalse(Files.exists(target));
             assertArrayEquals(registryBefore, Files.readAllBytes(registry));
         }
+    }
+
+    @Test
+    void installInsideTheLauncherProgramFolderFailsBeforeNetworkOrWrites() throws Exception {
+        Path program = Files.createDirectories(temp.resolve("MegaMek Launcher"));
+        Path registry = temp.resolve("registry.json");
+        CountingTransport network = new CountingTransport();
+        Path target = program.resolve("MekHQ Core");
+        try (ProgramFolderProperty ignored = ProgramFolderProperty.set(program)) {
+            IOException failure = assertThrows(LocalizedIOException.class,
+                    () -> new FreshInstaller(network).install(OfficialRepository.MEGAMEK, "v1",
+                            target, registry, "New", quiet()));
+            assertTrue(failure.getMessage().contains(program.toString()), failure.getMessage());
+        }
+        assertTrue(network.requests.isEmpty());
+        assertFalse(Files.exists(target));
+        assertFalse(Files.exists(registry));
     }
 
     @Test

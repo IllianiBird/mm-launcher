@@ -279,6 +279,62 @@ class WindowsInstallerUiTest {
         }
 
     @Test
+    void upgradesNeverDeleteTheLauncherFolderRecursively() throws Exception {
+        Document doc = loadLocalizedUi();
+        Element disable = find(doc, "CustomAction", "DisableOldRecursiveRemoval");
+        // Native: a DTF action cannot unpack itself in the execute sequence's action server.
+        assertEquals("WixCA", disable.getAttribute("BinaryKey"));
+        assertEquals("WixQuietExec64", disable.getAttribute("DllEntry"));
+        assertEquals("immediate", disable.getAttribute("Execute"),
+                "It must change the registry before the old uninstall reads it");
+        assertEquals("check", disable.getAttribute("Return"),
+                "If the values can't be removed, setup must stop before the old uninstall runs");
+        Element command = find(doc, "CustomAction", "SetDisableOldRecursiveRemovalCommand");
+        assertEquals("WixQuietExec64CmdLine", command.getAttribute("Property"));
+        String value = command.getAttribute("Value");
+        assertTrue(value.startsWith("\"[System64Folder]WindowsPowerShell\\v1.0\\powershell.exe\""));
+        assertTrue(value.contains("$p='HKCU:\\Software\\MegaMek\\MegaMek Launcher';"
+                        + "$t=Test-Path $p;"),
+                "jpackage records INSTALLDIR in RM_RF* values under per-version HKCU keys; "
+                        + "a wildcard Test-Path would treat an unlistable key as missing");
+        assertTrue(value.contains("rp $p\\* RM_RF* -EA Stop"));
+        assertTrue(value.contains("exit ($t -and ((gci $p -EA Stop).Property -like 'RM_RF*'))"),
+                "Setup must list the version keys and verify that no value remains");
+        String powershell = value.substring(value.indexOf("-Command"));
+        assertFalse(powershell.matches(".*[\\[\\]{}].*"),
+                "MSI formatting would rewrite [ ] and { } in the command");
+        assertTrue(value.length() <= 255, "MSI CustomAction targets are limited to 255 characters");
+
+        Map<String, String> before = new TreeMap<>();
+        var customs = doc.getElementsByTagNameNS(WIX, "Custom");
+        for (int i = 0; i < customs.getLength(); i++) {
+            Element action = (Element) customs.item(i);
+            String name = action.getAttribute("Action");
+            if (name.equals("DisableOldRecursiveRemoval")
+                    || name.equals("SetDisableOldRecursiveRemovalCommand")) {
+                assertEquals("InstallExecuteSequence",
+                        ((Element) action.getParentNode()).getLocalName());
+                assertEquals("NOT REMOVE", action.getTextContent().trim());
+                assertNull(before.put(name, action.getAttribute("Before")), name);
+            }
+        }
+        assertEquals(Map.of("DisableOldRecursiveRemoval", "RemoveExistingProducts",
+                "SetDisableOldRecursiveRemovalCommand", "DisableOldRecursiveRemoval"), before);
+
+        String build = Files.readString(Path.of("build.gradle.kts"));
+        String script = "src/distribution/windows/remove-recursive-folder-removal.ps1";
+        assertTrue(build.contains(script), "The MSI build must strip RemoveFolderEx");
+        assertTrue(build.indexOf("upgradeRemovalScript.get()")
+                        < build.indexOf("recursiveRemovalScript.get()")
+                        && build.indexOf("recursiveRemovalScript.get()")
+                        < build.indexOf("signFiles(listOf(generated))"),
+                "Strip after rescheduling RemoveExistingProducts, which it checks, and before signing");
+        String strip = Files.readString(Path.of(script));
+        assertTrue(strip.contains("DELETE FROM ``WixRemoveFolderEx``"));
+        assertTrue(strip.contains("Get-ActionSequence 'DisableOldRecursiveRemoval'"));
+    }
+
+    @Test
     void chosenInstallFolderIsAlwaysOwnedAndRememberedForUpgrades() throws Exception {
         Document doc = loadLocalizedUi();
 
@@ -325,7 +381,7 @@ class WindowsInstallerUiTest {
                 .resolve("LauncherFolderPicker.cs"));
         assertTrue(source.contains("LauncherFolderName = \"MegaMek Launcher\""));
         assertTrue(source.contains("session[ResultProperty] = folder"),
-                "RemoveFolderEx deletes INSTALLDIR; never install directly into a picked folder");
+                "The installer owns INSTALLDIR; never install directly into a picked folder");
         assertTrue(source.contains("string folder = InstallFolderFor(picked)"));
         assertTrue(source.contains("FolderProblem(folder,"),
                 "Reject the launcher's state folders and other people's files before INSTALLDIR");

@@ -12,7 +12,9 @@ import org.megamek.launcher.launch.RootCoordinator;
 import org.megamek.launcher.onboarding.InstallationInspector;
 import org.megamek.launcher.operation.OperationContext;
 import org.megamek.launcher.operation.OperationType;
+import org.megamek.launcher.internationalization.LocalizedIOException;
 import org.megamek.launcher.registry.InstallationRecord;
+import org.megamek.launcher.registry.ProgramFolderProperty;
 import org.megamek.launcher.registry.RegistryData;
 import org.megamek.launcher.registry.RegistryStore;
 import org.megamek.launcher.release.OfficialRepository;
@@ -21,6 +23,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
@@ -147,6 +150,44 @@ class InstallationRelocationServiceTest {
         Files.writeString(marker, valid);
         InstallationRecord located = service.relocate(record, renamed, CONTEXT);
         assertTrue(Files.isRegularFile(adoptions.path(registry, located.id())));
+    }
+
+    @Test
+    void refusesAManagedCopyInsideTheLauncherFolderBeforeCheckingFilesOrWritingMetadata()
+            throws Exception {
+        Path registry = temp.resolve("state").resolve("registry.json");
+        Files.createDirectories(registry.getParent());
+        RegistryStore registries = new RegistryStore();
+        Path original = suite(temp.resolve("games").resolve("MegaMek"));
+        InstallationRecord record = registries.register(registry, "MegaMek", original, null);
+        ReceiptStore receipts = new ReceiptStore();
+        var build = new OwnershipPolicy().build(original, OfficialRepository.MEGAMEK, "v1.0.0");
+        OwnershipReceipt receipt = receipts.write(registry, registries.read(registry), record,
+                OfficialRepository.MEGAMEK, "v1.0.0", "MegaMek-v1.0.0.tar.gz", 10,
+                "sha256:" + "a".repeat(64), build);
+        new ChannelPreferenceStore().initializeManaged(registry, record, receipt,
+                FollowChannel.CORE, false);
+        Path metadata = receipts.metadataDirectory(registry);
+        List<Path> before;
+        try (Stream<Path> files = Files.list(metadata)) {
+            before = files.sorted().toList();
+        }
+
+        Path program = Files.createDirectories(temp.resolve("MegaMek Launcher"));
+        Path inside = program.resolve("MegaMek");
+        Files.move(original, inside);
+        // File verification would fail on this, so only the placement check can refuse first.
+        Files.delete(inside.resolve("docs").resolve("Guide.txt"));
+
+        try (ProgramFolderProperty ignored = ProgramFolderProperty.set(program)) {
+            assertThrows(LocalizedIOException.class, () -> new InstallationRelocationService(
+                    registry, registries, new RootCoordinator(temp.resolve("coordination")),
+                    new InstallationInspector()).relocate(record, inside, CONTEXT));
+        }
+        assertEquals(List.of(record), registries.read(registry).installations());
+        try (Stream<Path> files = Files.list(metadata)) {
+            assertEquals(before, files.sorted().toList());
+        }
     }
 
     private static Path suite(Path root) throws Exception {

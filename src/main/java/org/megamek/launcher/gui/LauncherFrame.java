@@ -184,11 +184,11 @@ public final class LauncherFrame extends JFrame {
 
     public LauncherFrame(LauncherServices services) {
         this(services, new SwingExistingImportPrompts(),
-                new SwingNormalInstallLocationPrompts(), new LauncherNewsFeed());
+                new SwingNormalInstallLocationPrompts(services), new LauncherNewsFeed());
     }
 
     LauncherFrame(LauncherServices services, ExistingImportPrompts existingImportPrompts) {
-        this(services, existingImportPrompts, new SwingNormalInstallLocationPrompts(),
+        this(services, existingImportPrompts, new SwingNormalInstallLocationPrompts(services),
                 new LauncherNewsFeed());
     }
 
@@ -200,7 +200,7 @@ public final class LauncherFrame extends JFrame {
 
     LauncherFrame(LauncherServices services, LauncherNewsFeed newsFeed) {
         this(services, new SwingExistingImportPrompts(),
-                new SwingNormalInstallLocationPrompts(), newsFeed);
+                new SwingNormalInstallLocationPrompts(services), newsFeed);
     }
 
     private LauncherFrame(LauncherServices services,
@@ -5374,7 +5374,7 @@ public final class LauncherFrame extends JFrame {
             throws IOException {
         Path parent = services.normalInstallDestination(repository, channel).getParent();
         if (parent == null) throw new IOException("no install folder could be suggested");
-        return NormalInstallService.availableFolder(parent,
+        return services.availableInstallFolder(parent,
                 NormalInstallService.defaultFolderName(repository, channel));
     }
 
@@ -6143,12 +6143,18 @@ public final class LauncherFrame extends JFrame {
 
     private static final class SwingNormalInstallLocationPrompts
             implements NormalInstallLocationPrompts {
+        private final LauncherServices services;
+
+        SwingNormalInstallLocationPrompts(LauncherServices services) {
+            this.services = services;
+        }
+
         @Override
         public Path choose(Component parent, Path suggestedParent, String folderName)
                 throws IOException {
             JFileChooser chooser = installParentChooser(suggestedParent);
             if (chooser.showOpenDialog(parent) != JFileChooser.APPROVE_OPTION) return null;
-            return NormalInstallService.availableFolder(chosenPath(chooser), folderName);
+            return services.availableInstallFolder(chosenPath(chooser), folderName);
         }
     }
 

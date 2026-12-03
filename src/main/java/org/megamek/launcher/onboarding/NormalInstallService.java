@@ -39,8 +39,11 @@ import org.megamek.launcher.channel.FollowChannel;
 import org.megamek.launcher.channel.OfficialSuiteChannelCatalog;
 import org.megamek.launcher.channel.QuickInstallOption;
 import org.megamek.launcher.diagnostics.OperationLogStore;
+import org.megamek.launcher.internationalization.LocalizedIOException;
+import org.megamek.launcher.internationalization.LocalizedText;
 import org.megamek.launcher.operation.OperationContext;
 import org.megamek.launcher.registry.InstallationRecord;
+import org.megamek.launcher.registry.LauncherProgramFolder;
 import org.megamek.launcher.registry.RegistryData;
 import org.megamek.launcher.registry.RegistryStore;
 import org.megamek.launcher.release.FreshInstaller;
@@ -72,6 +75,7 @@ import java.util.Set;
  * destination, repository/channel/source version, tag, asset URL/name/size/digest.
  */
 public final class NormalInstallService {
+    private static final String BUNDLE = "org.megamek.launcher.services";
     public static final String NORMAL_NAME = "Default";
     public static final Set<String> SUITE_PRODUCTS =
             Set.of("megamek", "mekhq", "lab");
@@ -147,11 +151,62 @@ public final class NormalInstallService {
         FollowChannel channel = requireAllowedChannel(requestedChannel);
         String folder = defaultFolderName(repository, channel);
         Path usable = usablePreferredParent(preferredParent);
-        if (usable != null) return availableFolder(usable, folder);
+        if (usable != null) {
+            try {
+                return availableDestination(usable, folder);
+            } catch (IOException unusable) {
+                // No folder there can be a game folder; fall back to the platform default.
+            }
+        }
         Path preferred = installLocations.destination(registry, folder);
         Path parent = preferred.getParent();
         return parent == null ? preferred
-                : availableFolder(parent, preferred.getFileName().toString());
+                : availableDestination(parent, preferred.getFileName().toString());
+    }
+
+    /**
+     * Like {@link #availableFolder(Path, String)}, but also skips a folder that a registered copy
+     * still owns while it is missing from disk, or that would contain the launcher's own folder,
+     * since planning would refuse either. Refuses a parent that is inside a registered copy or
+     * the launcher's own folder, where no numbered name can work.
+     */
+    public Path availableDestination(Path parent, String base) throws IOException {
+        Path program = LauncherProgramFolder.current();
+        if (LauncherProgramFolder.contains(program, parent)) {
+            LauncherProgramFolder.requireOutside(parent, program);
+        }
+        Path normalizedParent = parent.toAbsolutePath().normalize();
+        List<Path> registered = registeredRootsOrEmpty();
+        for (Path root : registered) {
+            if (normalizedParent.startsWith(root)) {
+                throw new LocalizedIOException(LocalizedText.of(BUNDLE,
+                        "NormalInstallService.parentInsideInstallation", root.toString()));
+            }
+        }
+        String name = firstAvailable(base, " (", candidate -> {
+            Path folder = parent.resolve(candidate);
+            if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) return true;
+            if (LauncherProgramFolder.overlaps(folder, program)) return true;
+            Path normalized = folder.toAbsolutePath().normalize();
+            for (Path root : registered) {
+                if (root.startsWith(normalized)) return true;
+            }
+            return false;
+        });
+        return parent.resolve(name);
+    }
+
+    /** Best effort: an unreadable registry only loses the hint, and planning reports it. */
+    private List<Path> registeredRootsOrEmpty() {
+        try {
+            List<Path> roots = new ArrayList<>();
+            for (InstallationRecord record : snapshot().data().installations()) {
+                roots.add(Path.of(record.canonicalRoot()).toAbsolutePath().normalize());
+            }
+            return roots;
+        } catch (IOException | RuntimeException unreadable) {
+            return List.of();
+        }
     }
 
     /** The platform folder that holds default installs; nothing is created. */
@@ -428,6 +483,7 @@ public final class NormalInstallService {
             throw new IOException("destination must be wholly nonexistent, including empty "
                     + "folders; choose another folder or import the existing copy");
         }
+        LauncherProgramFolder.requireOutside(target);
         Path registryParent = registry.getParent();
         if (registryParent == null) throw new IOException("registry has no parent");
         Path receipts = new ReceiptStore().metadataDirectory(registry);

@@ -43,6 +43,7 @@ import org.megamek.launcher.onboarding.Inspection;
 import org.megamek.launcher.onboarding.InstallationInspector;
 import org.megamek.launcher.operation.OperationContext;
 import org.megamek.launcher.registry.InstallationRecord;
+import org.megamek.launcher.registry.LauncherProgramFolder;
 import org.megamek.launcher.registry.RegistryData;
 import org.megamek.launcher.registry.RegistryStore;
 import org.megamek.launcher.sandbox.OverrideEntry;
@@ -128,6 +129,9 @@ public final class InstallationRelocationService {
                     + "renamed or moved to.");
         }
         Path newRoot = Path.of(inspection.canonicalRoot());
+        // Refuse before taking leases, verifying files or publishing metadata; the registry
+        // commit repeats this check.
+        LauncherProgramFolder.requireOutside(newRoot);
         try (RootCoordinator.Lease oldLease = coordinator.acquireForRecovery(oldRoot, false);
              RootCoordinator.Lease newLease = coordinator.acquire(newRoot, false)) {
             oldLease.requireNoPendingUpdate();

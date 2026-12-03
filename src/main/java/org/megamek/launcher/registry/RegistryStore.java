@@ -116,7 +116,7 @@ public final class RegistryStore {
         validateName(name);
         Inspection inspection = new InstallationInspector().inspect(root);
         Path file = registry.toAbsolutePath().normalize();
-        rejectRegistryPlacement(file, Path.of(inspection.canonicalRoot()));
+        rejectNewRootPlacement(file, Path.of(inspection.canonicalRoot()));
         InstallationRecord record = new InstallationRecord(UUID.randomUUID().toString(),
                 name, inspection.canonicalRoot(), inspection.observedBuild(), inspection.products(),
                 normalizePin(pin), false, Instant.now().toString());
@@ -160,7 +160,7 @@ public final class RegistryStore {
         } catch (RuntimeException error) {
             throw new IOException("confirmed application root is invalid", error);
         }
-        rejectRegistryPlacement(file, expectedRoot);
+        rejectNewRootPlacement(file, expectedRoot);
 
         ImportedRegistration[] result = new ImportedRegistration[1];
         mutate(file, current -> {
@@ -170,7 +170,7 @@ public final class RegistryStore {
                         + "inspect it again");
             }
             Path root = Path.of(observed.canonicalRoot());
-            rejectRegistryPlacement(file, root);
+            rejectNewRootPlacement(file, root);
 
             List<InstallationRecord> records = new ArrayList<>(current.installations());
             rejectDuplicateOrOverlap(records, root);
@@ -249,7 +249,7 @@ public final class RegistryStore {
         } catch (RuntimeException error) {
             throw new IOException("installation id or folder is invalid", error);
         }
-        rejectRegistryPlacement(file, expectedRoot);
+        rejectNewRootPlacement(file, expectedRoot);
         InstallationRecord[] result = new InstallationRecord[1];
         mutate(file, current -> {
             InstallationRecord registered = find(current, expected.id());
@@ -269,7 +269,7 @@ public final class RegistryStore {
                         + "applications than the missing installation");
             }
             Path root = Path.of(observed.canonicalRoot());
-            rejectRegistryPlacement(file, root);
+            rejectNewRootPlacement(file, root);
             List<InstallationRecord> others = current.installations().stream()
                     .filter(record -> !record.id().equals(expected.id())).toList();
             rejectDuplicateOrOverlap(others, root);
@@ -609,6 +609,16 @@ public final class RegistryStore {
                         + prior);
             }
         }
+    }
+
+    /**
+     * Placement rules for a root being registered or moved to. Already registered roots are
+     * only held to {@link #rejectRegistryPlacement}, so an existing record inside the launcher's
+     * program folder stays readable and can still be relocated out of it.
+     */
+    private static void rejectNewRootPlacement(Path registry, Path root) throws IOException {
+        rejectRegistryPlacement(registry, root);
+        LauncherProgramFolder.requireOutside(root);
     }
 
     private static void rejectRegistryPlacement(Path registry, Path root) throws IOException {

@@ -427,6 +427,10 @@ abstract class WindowsInstallerMsi : WindowsSigningTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val upgradeRemovalScript: RegularFileProperty
 
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val recursiveRemovalScript: RegularFileProperty
+
     // Checked explicitly at execution time so missing local tools get actionable errors.
     @get:Internal
     abstract val wixBinaryDirectory: DirectoryProperty
@@ -516,7 +520,17 @@ abstract class WindowsInstallerMsi : WindowsSigningTask() {
                 "-Msi", generated.absolutePath
             )
         }
-        // Sign last: the upgrade-removal edit above would invalidate an earlier signature.
+        // Never delete the launcher folder recursively: players' games may be inside it.
+        // Runs after the reschedule above, which it checks.
+        execOperations.exec {
+            executable = "powershell.exe"
+            args(
+                "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                "-File", recursiveRemovalScript.get().asFile.absolutePath,
+                "-Msi", generated.absolutePath
+            )
+        }
+        // Sign last: the MSI edits above would invalidate an earlier signature.
         signFiles(listOf(generated))
         installer.parentFile.mkdirs()
         Files.move(generated.toPath(), installer.toPath())
@@ -1627,6 +1641,8 @@ val windowsInstallerMsi = tasks.register<WindowsInstallerMsi>("windowsInstallerM
     customActionDirectory.set(windowsInstallerFolderPicker.flatMap { it.outputDirectory })
     upgradeRemovalScript.set(
         layout.projectDirectory.file("src/distribution/windows/schedule-upgrade-removal.ps1"))
+    recursiveRemovalScript.set(
+        layout.projectDirectory.file("src/distribution/windows/remove-recursive-folder-removal.ps1"))
     outputs.cacheIf { false }
 }
 
