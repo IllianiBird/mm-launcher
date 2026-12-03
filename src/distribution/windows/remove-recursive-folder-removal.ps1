@@ -54,6 +54,11 @@ try {
     if ($disable -ge $removal) {
         throw "DisableOldRecursiveRemoval ($disable) must run before RemoveExistingProducts ($removal)."
     }
+    # msidbCustomActionTypeContinue (0x40) would let the old uninstall run after a failure.
+    $type = (Invoke-MsiQuery "SELECT ``Action``, ``Type`` FROM ``CustomAction`` WHERE ``Action``='DisableOldRecursiveRemoval'")
+    if ($type.Count -ne 1 -or ($type[0][1] -band 0x40) -ne 0) {
+        throw 'DisableOldRecursiveRemoval must stop setup when it fails.'
+    }
     Write-Output ("Removed $removed recursive folder removal rows; DisableOldRecursiveRemoval runs at " +
         "$disable, before RemoveExistingProducts ($removal).")
 } finally {

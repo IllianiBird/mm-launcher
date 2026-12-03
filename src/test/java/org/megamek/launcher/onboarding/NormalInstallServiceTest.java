@@ -398,6 +398,49 @@ class NormalInstallServiceTest {
     }
 
     @Test
+    void aParentHoldingTheLauncherFolderStillSuggestsSiblingGameFolders() throws Exception {
+        Fixture fixture = fixture("6.07.08.1");
+        Path games = Files.createDirectory(temp.resolve("Games"));
+        Path program = Files.createDirectory(games.resolve("MegaMek Launcher"));
+        try (ProgramFolderProperty ignored = ProgramFolderProperty.set(program)) {
+            assertEquals(games.resolve("MegaMek Core"), fixture.service.defaultDestination(
+                            OfficialRepository.MEGAMEK, FollowChannel.CORE, games),
+                    "a remembered parent beside the launcher folder stays remembered");
+            IOException error = assertThrows(LocalizedIOException.class,
+                    () -> fixture.launcherServices.availableInstallFolder(
+                            program.resolve("app"), "MegaMek Core"));
+            assertTrue(error.getMessage().contains(program.toString()), error.getMessage());
+            fixture.launcherServices.prepareNormalInstall(games.resolve("MegaMek Core"));
+        }
+        Path nested = games.resolve("MekHQ Core").resolve("MegaMek Launcher");
+        try (ProgramFolderProperty ignored = ProgramFolderProperty.set(nested)) {
+            assertEquals(games.resolve("MekHQ Core (2)"),
+                    fixture.launcherServices.availableInstallFolder(games, "MekHQ Core"),
+                    "a game folder must not contain the launcher folder either");
+        }
+    }
+
+    @Test
+    void aParentInsideAGameFolderIsRefusedInsteadOfNumbered() throws Exception {
+        Fixture fixture = fixture("6.07.08.1");
+        Path games = Files.createDirectory(temp.resolve("games"));
+        Path installed = games.resolve("MekHQ Core");
+        fixture.launcherServices.installNormal(
+                fixture.launcherServices.prepareNormalInstall(installed), quiet(),
+                OperationContext.none(OperationType.FRESH_INSTALL));
+
+        for (Path parent : List.of(installed, installed.resolve("campaigns"))) {
+            IOException error = assertThrows(LocalizedIOException.class,
+                    () -> fixture.launcherServices.availableInstallFolder(parent, "MegaMek Core"));
+            assertTrue(error.getMessage().contains(installed.toString()), error.getMessage());
+        }
+        assertEquals(fixture.state.resolve("installations").resolve("MegaMek Core"),
+                fixture.service.defaultDestination(
+                        OfficialRepository.MEGAMEK, FollowChannel.CORE, installed),
+                "a remembered parent inside a game folder falls back to the platform default");
+    }
+
+    @Test
     void capturedCurrentPlanNeverRereadsPointerAndInstallsOnlyCapturedTarget()
             throws Exception {
         Fixture fixture = fixture("1.02.03.1");

@@ -74,11 +74,15 @@
          to delete recursively. Without the value, that WixRemoveFoldersEx action (marked
          to continue on error) finds no folder. Native WixQuietExec64, not a DTF action:
          DTF must unpack into TEMP, which the execute sequence's custom action server
-         cannot write in per-user installs. Return="ignore": never abort setup. -->
+         cannot write in per-user installs. Fails closed: PowerShell exits nonzero when
+         it cannot start, delete or read back a value, or any RM_RF* value remains, and
+         Return="check" then ends setup before anything is uninstalled. No launcher key
+         means nothing to remove. MSI formatting reserves [ ] and { }, and the command
+         must fit the 255-character CustomAction target. -->
     <CustomAction Id="SetDisableOldRecursiveRemovalCommand" Property="WixQuietExec64CmdLine"
-                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;Remove-ItemProperty 'HKCU:\Software\MegaMek\MegaMek Launcher\*' -Name RM_RF* -EA 0&quot;"/>
+                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$k='HKCU:\Software\MegaMek\MegaMek Launcher\*';$t=Test-Path $k;$null=$t -and (rp $k RM_RF* -EA Stop);exit ($t -and (@((gi $k -EA Stop).Property) -like 'RM_RF*'))&quot;"/>
     <CustomAction Id="DisableOldRecursiveRemoval" BinaryKey="WixCA"
-                  DllEntry="WixQuietExec64" Execute="immediate" Return="ignore"/>
+                  DllEntry="WixQuietExec64" Execute="immediate" Return="check"/>
     <DirectoryRef Id="TARGETDIR">
       <Component Id="DesktopOptOutPreference" Guid="8B67C1E0-7B4B-4DC3-95D0-F19EBA63BB36">
         <Condition>NOT JP_INSTALL_DESKTOP_SHORTCUT</Condition>

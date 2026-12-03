@@ -278,10 +278,11 @@ public class LauncherServices {
     }
 
     /**
-     * {@code parent/base}, or its first numbered sibling not on disk and not owned by a
-     * registered copy whose folder went missing.
+     * {@code parent/base}, or its first numbered sibling not on disk, not owned by a registered
+     * copy whose folder went missing and not around the launcher's own folder. Refuses a parent
+     * inside a registered copy or the launcher's own folder.
      */
-    public Path availableInstallFolder(Path parent, String base) {
+    public Path availableInstallFolder(Path parent, String base) throws IOException {
         return normalInstalls.availableDestination(parent, base);
     }
 

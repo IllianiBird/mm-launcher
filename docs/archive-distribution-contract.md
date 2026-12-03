@@ -92,10 +92,13 @@ custom action first deletes the `RM_RF*` values under each
 `HKCU\Software\MegaMek\MegaMek Launcher\<version>` key; without them the old
 `WixRemoveFoldersEx` action, which continues on error, finds no folder to recurse into.
 It runs PowerShell through WiX's native `WixQuietExec64`, because a DTF custom action
-cannot unpack itself in the execute sequence, which silent self-updates rely on.
+cannot unpack itself in the execute sequence, which silent self-updates rely on. It fails
+closed: if PowerShell can't start, a value can't be deleted or read back, or one remains,
+setup stops before anything is uninstalled. A missing launcher key counts as success.
 The build script and CI both check that no rows remain and that the action runs before
-`RemoveExistingProducts`. The launcher itself refuses to install, import or locate a game
-inside, or around, its own program folder on every platform.
+`RemoveExistingProducts` and is not marked to continue on error. The launcher itself refuses
+to install, import or locate a game inside, or around, its own program folder on every
+platform, and never suggests a folder inside a game folder or its own folder.
 An interactive upgrade may change that choice on Welcome. Removing the MSI
 removes only its owned shortcut and preference component, not unrelated desktop
 entries. The Start menu shortcut is independent. The interactive completion

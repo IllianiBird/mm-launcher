@@ -287,14 +287,20 @@ class WindowsInstallerUiTest {
         assertEquals("WixQuietExec64", disable.getAttribute("DllEntry"));
         assertEquals("immediate", disable.getAttribute("Execute"),
                 "It must change the registry before the old uninstall reads it");
-        assertEquals("ignore", disable.getAttribute("Return"));
+        assertEquals("check", disable.getAttribute("Return"),
+                "If the values can't be removed, setup must stop before the old uninstall runs");
         Element command = find(doc, "CustomAction", "SetDisableOldRecursiveRemovalCommand");
         assertEquals("WixQuietExec64CmdLine", command.getAttribute("Property"));
         String value = command.getAttribute("Value");
         assertTrue(value.startsWith("\"[System64Folder]WindowsPowerShell\\v1.0\\powershell.exe\""));
-        assertTrue(value.contains("Remove-ItemProperty 'HKCU:\\Software\\MegaMek\\MegaMek Launcher\\*'"
-                        + " -Name RM_RF*"),
+        assertTrue(value.contains("$k='HKCU:\\Software\\MegaMek\\MegaMek Launcher\\*'"),
                 "jpackage records INSTALLDIR in RM_RF* values under per-version HKCU keys");
+        assertTrue(value.contains("rp $k RM_RF* -EA Stop"));
+        assertTrue(value.contains("exit ($t -and (@((gi $k -EA Stop).Property) -like 'RM_RF*'))"),
+                "Setup must verify that no value remains");
+        String powershell = value.substring(value.indexOf("-Command"));
+        assertFalse(powershell.matches(".*[\\[\\]{}].*"),
+                "MSI formatting would rewrite [ ] and { } in the command");
         assertTrue(value.length() <= 255, "MSI CustomAction targets are limited to 255 characters");
 
         Map<String, String> before = new TreeMap<>();

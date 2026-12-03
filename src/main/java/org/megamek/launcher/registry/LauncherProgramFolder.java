@@ -108,6 +108,20 @@ public final class LauncherProgramFolder {
         return false;
     }
 
+    /**
+     * Whether {@code folder} is the program folder or inside it, so that no folder created in it
+     * can be a game folder. A folder that only contains the program folder still can hold one.
+     */
+    public static boolean contains(Path programFolder, Path folder) {
+        if (folder == null || programFolder == null) return false;
+        for (Path candidate : forms(folder)) {
+            for (Path program : forms(programFolder)) {
+                if (candidate.startsWith(program)) return true;
+            }
+        }
+        return false;
+    }
+
     /** Refuses a game folder that overlaps the running launcher's program folder. */
     public static void requireOutside(Path folder) throws IOException {
         requireOutside(folder, current());

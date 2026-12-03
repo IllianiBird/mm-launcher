@@ -358,6 +358,14 @@ jobs:
               if ($null -eq $disable -or $disable -ge $sequence['RemoveExistingProducts']) {
                 throw 'MSI must disable the previous launcher''s recursive folder removal before removing it.'
               }
+              $view = $database.OpenView("SELECT ``Type`` FROM ``CustomAction`` WHERE ``Action``='DisableOldRecursiveRemoval'")
+              [void]$view.Execute()
+              $record = $view.Fetch()
+              $disableType = if ($record) { $record.IntegerData(1) } else { $null }
+              [void]$view.Close()
+              if ($null -eq $disableType -or ($disableType -band 0x40) -ne 0) {
+                throw 'MSI must stop before removing the previous launcher if disabling its recursive folder removal fails.'
+              }
               # The packaged JVM must include java.exe for games started by the launcher.
               if (@($executables | Where-Object { $_ -match '(^|\|)java\.exe$' }).Count -lt 1) {
                 throw 'MSI runtime is missing java.exe.'
