@@ -59,6 +59,11 @@ jobs:
           distribution: temurin
           java-version: "21"
           check-latest: true
+      # Maven Central rate-limits the addresses GitHub's runners share, so download each
+      # artifact once rather than on every run. The offline stage below keeps its own empty
+      # Gradle home and only the listed artifacts.
+      - uses: gradle/actions/setup-gradle@v4
+        if: matrix.id == 'linux-x64'
 
       - name: Check that flathub/gradle-sources.json matches the build's dependencies
         if: matrix.id == 'linux-x64'
@@ -70,8 +75,24 @@ jobs:
             exit 1
           }
 
+      # Keyed on the exact list, without fallback keys: artifacts cached for an older list
+      # could otherwise let the offline build pass with an entry missing from this one.
+      - name: Restore the listed artifacts
+        id: listed-artifacts
+        uses: actions/cache/restore@v4
+        with:
+          path: offline-repository
+          key: flathub-offline-repository-${{ hashFiles('flathub/gradle-sources.json') }}
+
       - name: Download only the listed artifacts, as flatpak-builder does
         run: python3 -B scripts/launcher_flathub.py
+
+      - name: Save the listed artifacts
+        if: steps.listed-artifacts.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: offline-repository
+          key: flathub-offline-repository-${{ hashFiles('flathub/gradle-sources.json') }}
 
       - name: Stage the Flathub layout offline with an empty Gradle cache
         shell: bash
