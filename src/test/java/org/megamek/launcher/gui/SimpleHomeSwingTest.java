@@ -1946,6 +1946,52 @@ class SimpleHomeSwingTest {
 
     @Test
     @org.junit.jupiter.api.Tag("native-gui")
+    void missingGameJavaKeepsSettingsOpenAndCanBeReplaced() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path registry = temp.resolve("missing-java.json");
+        FakeServices services = new FakeServices(registry);
+        services.installed = true;
+        services.main = services.first;
+        Path removed = temp.resolve("removed-jdk").resolve("bin").resolve("java.exe")
+                .toAbsolutePath().normalize();
+        new LauncherSettingsStore(registry).writeDefaultJava(removed, 21);
+        LauncherFrame frame = onEdt(() -> new LauncherFrame(services, unavailableNews()));
+        try {
+            SwingUtilities.invokeAndWait(frame::showWindow);
+            SwingUtilities.invokeAndWait(waitButton(frame, "settingsButton")::doClick);
+            JButton change = waitButton(frame, "changeDefaultJavaButton");
+            onEdt(() -> {
+                assertNull(find(frame, "settingsErrorMessage"),
+                        "a removed Game Java must not make Settings unreadable");
+                assertEquals(removed.toString(),
+                        ((javax.swing.JTextField) find(frame, "defaultJavaPath")).getText());
+                JLabel status = find(frame, "defaultJavaStatus");
+                assertEquals(LauncherTheme.WARNING, status.getForeground());
+                assertNotNull(status.getToolTipText());
+                return null;
+            });
+
+            SwingUtilities.invokeAndWait(change::doClick);
+            JDialog selector = waitDialog(frame, "Change default Java");
+            SwingUtilities.invokeAndWait(waitButton(selector, "confirmJavaSelectionButton")::doClick);
+            Path current = new org.megamek.launcher.launch.JavaRuntime().currentExecutable();
+            waitUntil(() -> {
+                javax.swing.JTextField path = find(frame, "defaultJavaPath");
+                return path != null && current.toString().equals(path.getText());
+            });
+            onEdt(() -> {
+                JLabel status = find(frame, "defaultJavaStatus");
+                assertTrue(status.getText().startsWith("Java "), status.getText());
+                assertNull(status.getToolTipText());
+                return null;
+            });
+        } finally {
+            dispose(frame);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Tag("native-gui")
     void successfulGameExitDuringSettingsLoadDoesNotReloadOrShowBusyDialog()
             throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());

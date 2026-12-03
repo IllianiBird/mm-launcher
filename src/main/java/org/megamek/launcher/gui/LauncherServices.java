@@ -444,14 +444,21 @@ public class LauncherServices {
         if (current.defaultJavaExecutable() == null) {
             Path java = javaRuntime.currentExecutable();
             int feature = javaRuntime.validate(java, java.getParent());
-            return new SettingsView(java, feature, false);
+            return new SettingsView(java, feature, false, null);
         }
-        Path java = javaRuntime.resolve(current.defaultJavaExecutable());
-        int feature = javaRuntime.validate(java, java.getParent());
-        if (feature != current.defaultJavaFeature()) {
-            throw new IOException("configured Game Java version changed; choose it again");
+        // A saved Java that was removed or replaced must not block Settings, which is where
+        // another one is chosen; launches still refuse it until then.
+        try {
+            Path java = javaRuntime.resolve(current.defaultJavaExecutable());
+            int feature = javaRuntime.validate(java, java.getParent());
+            if (feature != current.defaultJavaFeature()) {
+                throw new IOException("configured Game Java version changed; choose it again");
+            }
+            return new SettingsView(java, feature, true, null);
+        } catch (IOException problem) {
+            return new SettingsView(Path.of(current.defaultJavaExecutable()),
+                    current.defaultJavaFeature(), true, problem);
         }
-        return new SettingsView(java, feature, true);
     }
 
     public void selectDefaultJava(Path selected)
@@ -1540,8 +1547,9 @@ public class LauncherServices {
         }
     }
 
+    /** {@code defaultJavaProblem} is why the saved Game Java can't be used, or null when it can. */
     public record SettingsView(Path defaultJava, Integer defaultJavaFeature,
-                               boolean persisted) {
+                               boolean persisted, IOException defaultJavaProblem) {
     }
 
     public record LauncherUpdateCheck(LauncherSelfUpdate.Candidate candidate, String message, boolean pending) {}

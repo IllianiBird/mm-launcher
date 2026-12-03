@@ -66,6 +66,7 @@ import java.util.jar.Manifest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -505,6 +506,32 @@ class LauncherServicesTest {
         assertTrue(assertThrows(IOException.class,
                 () -> services.preview(first, "megamek"))
                 .getMessage().contains("Java"));
+    }
+
+    @Test
+    void missingGameJavaStillOpensSettingsSoAnotherCanBeChosen() throws Exception {
+        Path registry = temp.resolve("missing-java.json");
+        RecordingRunner runner = new RecordingRunner();
+        LauncherServices services = services(registry, runner);
+        Path removed = Files.writeString(
+                Files.createDirectories(temp.resolve("jdk-removed").resolve("bin"))
+                        .resolve("java.exe"), "removed");
+        services.selectDefaultJava(removed);
+        Path saved = removed.toRealPath();
+        Files.delete(removed);
+
+        LauncherServices.SettingsView view = services.settingsView();
+        assertTrue(view.persisted());
+        assertEquals(saved, view.defaultJava());
+        assertNotNull(view.defaultJavaProblem(), "the missing Java is reported, not thrown");
+
+        Path replacement = Files.writeString(
+                Files.createDirectories(temp.resolve("jdk-replacement").resolve("bin"))
+                        .resolve("java.exe"), "replacement");
+        services.selectDefaultJava(replacement);
+        LauncherServices.SettingsView chosen = services.settingsView();
+        assertEquals(replacement.toRealPath(), chosen.defaultJava());
+        assertNull(chosen.defaultJavaProblem());
     }
 
     @Test
