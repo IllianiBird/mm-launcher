@@ -864,7 +864,7 @@ plugins {
 }
 
 group = "org.megamek.launcher"
-version = "0.14.42"
+version = "0.14.43"
 
 repositories {
     mavenCentral()
