@@ -956,6 +956,36 @@ class WorkflowStructureTest {
         assertFalse(job.has("permissions"), "the job inherits the read-only workflow token");
         assertTrue(step(job, "Stage the Flathub layout offline with an empty Gradle cache").path("run").asText()
                 .contains("./gradlew --offline -I flathub/offline.init.gradle.kts stageFlathub"));
+        assertEquals("${{ runner.temp }}/gradle-offline",
+                step(job, "Stage the Flathub layout offline with an empty Gradle cache")
+                        .path("env").path("GRADLE_USER_HOME").asText(),
+                "the offline proof must not see the cached Gradle home");
+        List<String> names = new ArrayList<>();
+        job.path("steps").forEach(item -> names.add(item.path("name").asText(item.path("uses").asText())));
+        int setupIndex = names.indexOf("gradle/actions/setup-gradle@v4");
+        int generatorIndex = names.indexOf("Check that flathub/gradle-sources.json matches the build's dependencies");
+        assertTrue(setupIndex >= 0 && setupIndex < generatorIndex,
+                "Maven Central rate-limits shared runners; resolve the generator from the Gradle cache");
+        assertEquals("[\"main\",\"releases/**\"]", root.path("on").path("push").path("branches").toString());
+        assertEquals("${{ github.event_name != 'push' }}",
+                job.path("steps").get(setupIndex).path("with").path("cache-read-only").asText(),
+                "pushes to main and release branches refresh the Gradle cache; pull requests only read it");
+        JsonNode restore = step(job, "Restore the listed artifacts");
+        JsonNode save = step(job, "Save the listed artifacts");
+        String key = "flathub-offline-repository-${{ hashFiles('flathub/gradle-sources.json') }}";
+        assertEquals("actions/cache/restore@v4", restore.path("uses").asText());
+        assertEquals("actions/cache/save@v4", save.path("uses").asText());
+        for (JsonNode cache : List.of(restore, save)) {
+            assertEquals("offline-repository", cache.path("with").path("path").asText());
+            assertEquals(key, cache.path("with").path("key").asText());
+        }
+        assertFalse(restore.path("with").has("restore-keys"),
+                "artifacts cached for an older list could hide an entry missing from this one");
+        int downloadIndex = names.indexOf("Download only the listed artifacts, as flatpak-builder does");
+        assertTrue(downloadIndex >= 0);
+        assertTrue(names.indexOf("Restore the listed artifacts") < downloadIndex);
+        assertTrue(names.indexOf("Save the listed artifacts") == downloadIndex + 1,
+                "save exactly what the download step verified, before any build writes there");
         assertTrue(step(job, "Check that flathub/gradle-sources.json matches the build's dependencies")
                 .path("run").asText().contains("git diff --exit-code -- flathub/gradle-sources.json"));
         assertTrue(step(job, "Validate the desktop entry and AppStream metadata").path("run").asText()
