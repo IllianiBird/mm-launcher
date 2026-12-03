@@ -61,9 +61,12 @@ jobs:
           check-latest: true
       # Maven Central rate-limits the addresses GitHub's runners share, so download each
       # artifact once rather than on every run. The offline stage below keeps its own empty
-      # Gradle home and only the listed artifacts.
+      # Gradle home and only the listed artifacts. Pushes to main and releases/** refresh the
+      # Gradle cache; pull requests and manual runs only read it.
       - uses: gradle/actions/setup-gradle@v4
         if: matrix.id == 'linux-x64'
+        with:
+          cache-read-only: ${{ github.event_name != 'push' }}
 
       - name: Check that flathub/gradle-sources.json matches the build's dependencies
         if: matrix.id == 'linux-x64'

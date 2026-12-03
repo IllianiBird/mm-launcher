@@ -962,9 +962,14 @@ class WorkflowStructureTest {
                 "the offline proof must not see the cached Gradle home");
         List<String> names = new ArrayList<>();
         job.path("steps").forEach(item -> names.add(item.path("name").asText(item.path("uses").asText())));
-        assertTrue(names.indexOf("gradle/actions/setup-gradle@v4")
-                        < names.indexOf("Check that flathub/gradle-sources.json matches the build's dependencies"),
+        int setupIndex = names.indexOf("gradle/actions/setup-gradle@v4");
+        int generatorIndex = names.indexOf("Check that flathub/gradle-sources.json matches the build's dependencies");
+        assertTrue(setupIndex >= 0 && setupIndex < generatorIndex,
                 "Maven Central rate-limits shared runners; resolve the generator from the Gradle cache");
+        assertEquals("[\"main\",\"releases/**\"]", root.path("on").path("push").path("branches").toString());
+        assertEquals("${{ github.event_name != 'push' }}",
+                job.path("steps").get(setupIndex).path("with").path("cache-read-only").asText(),
+                "pushes to main and release branches refresh the Gradle cache; pull requests only read it");
         JsonNode restore = step(job, "Restore the listed artifacts");
         JsonNode save = step(job, "Save the listed artifacts");
         String key = "flathub-offline-repository-${{ hashFiles('flathub/gradle-sources.json') }}";
@@ -976,10 +981,10 @@ class WorkflowStructureTest {
         }
         assertFalse(restore.path("with").has("restore-keys"),
                 "artifacts cached for an older list could hide an entry missing from this one");
-        assertTrue(names.indexOf("Restore the listed artifacts")
-                < names.indexOf("Download only the listed artifacts, as flatpak-builder does"));
-        assertTrue(names.indexOf("Save the listed artifacts")
-                == names.indexOf("Download only the listed artifacts, as flatpak-builder does") + 1,
+        int downloadIndex = names.indexOf("Download only the listed artifacts, as flatpak-builder does");
+        assertTrue(downloadIndex >= 0);
+        assertTrue(names.indexOf("Restore the listed artifacts") < downloadIndex);
+        assertTrue(names.indexOf("Save the listed artifacts") == downloadIndex + 1,
                 "save exactly what the download step verified, before any build writes there");
         assertTrue(step(job, "Check that flathub/gradle-sources.json matches the build's dependencies")
                 .path("run").asText().contains("git diff --exit-code -- flathub/gradle-sources.json"));
